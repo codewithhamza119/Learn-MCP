@@ -1,0 +1,280 @@
+# NOTES.md — Stockroom Inventory (learn-mcp step 21 capstone)
+
+**Live MCP URL:** _(fill in after deploy — `https://learn-mcp-step-21.<subdomain>.workers.dev/mcp`)_
+**Demo video (≤3 min):** _(link after recording)_
+**Defence video:** _(link after recording, ≤10 min)_
+**Fork:** https://github.com/codewithhamza119/Learn-MCP
+
+## What I built, in my own words
+
+Stockroom's customers are small distributors and retailers. Their staff
+run the stockroom by talking to Claude or ChatGPT: "what's low on stock?",
+"add 20 cooking oil", "order 50 rice from Karachi Wholesale". The server
+answers in text *and* shows the right screen in the chat — a dashboard, a
+stock form, low-stock alerts, a purchase-order card.
+
+One Cloudflare Worker serves everything, stateless: every request builds a
+fresh MCP server, and the company comes from the request's API key, never
+from what the model types. Business data lives in Neon Postgres (3NF,
+`org_id` on every row). Locally, without a database URL, an in-memory
+store with the same interface serves seeded demo data so the app can be
+tested end to end with zero accounts.
+
+Beyond the required core I added, on my own initiative: dashboard
+analytics (stock value by category, top products, recent movements),
+CSV export + bulk import with a dry-run preview, a stock audit log,
+barcode lookup, reorder suggestions grouped by supplier, and advanced
+search/filter/sort. Every extra is working code with tests, not a mock.
+
+## Design choices
+
+- **Stateless `createMcpHandler` + per-request server factory** (agents /
+  MCP SDK v2, protocol 2026-07-28). No `McpAgent`/Durable-Object sessions:
+  the 2026 guidance says `McpAgent` is feature-frozen; stateless is simpler
+  and scales without session state.
+- **Auth v1 = API key per company** (`Authorization: Bearer <key>`,
+  `STOCKROOM_API_KEYS` secret). This is the honest minimum for the
+  hackathon clock. Better Auth + D1 + organization plugin (step 4) is the
+  documented upgrade: same org-scoping rule, real sign-in + SSO instead of
+  keys. Roles (staff vs manager) are enforced server-side on top of the
+  keys — see SECURITY.md for the matrix.
+- **Tenant isolation in code, not in the prompt.** Every store method takes
+  `orgId`; every query filters by it. `test/tenant.test.ts` proves a second
+  company cannot see, change, or order from the first company's data.
+  RLS policies are written in the migration as defense-in-depth for a
+  future per-org database role.
+- **Safety enforced in code.** Negative stock is refused; receiving a
+  purchase order twice is refused (stock is never double-added); a paid
+  order's reservation is never auto-released — oversell is flagged for a
+  human (see the demo story in README.md). The CSV import writes nothing
+  until a dry-run preview is confirmed (two-call pattern, step 16).
+- **Widgets are single-file HTML** (esbuild bundle, no external resources)
+  via the official `@modelcontextprotocol/ext-apps` APIs, nothing
+  Claude- or ChatGPT-specific. Every app tool also returns text, so
+  text-only clients get the full answer.
+
+## Architecture
+
+Boundaries (see ARCHITECTURE.md; `scripts/check-architecture.sh` enforces
+them — run it before every deploy):
+
+- Only `src/store.ts` imports the Neon driver. Tools never touch the
+  database; they call the `Store` interface.
+- Only `src/index.ts` resolves auth (API key → org + role). No tool,
+  resource or prompt ever takes a company or user ID as input.
+- Only `src/server.ts` defines tools, resources and prompts.
+- Widgets are static HTML built by esbuild; they only render
+  `structuredContent` the server sends, and every tool call they trigger
+  is re-checked against the caller's company server-side.
+- No state is kept in the Worker's memory between requests, except the
+  local-dev MemoryStore (a stand-in for the database, like a connection
+  pool) and the static widget HTML.
+
+Data model (3NF, `db/migrations/001_init.sql` + `002_barcodes_suppliers.sql`):
+organizations → products (barcode, supplier_id) → stock (product ×
+location) + stock_movements (audit log) + orders (reservations) +
+suppliers → purchase_orders + po_items. `org_id` on every business table.
+
+## Capstone requirements — Core rows (all implemented)
+
+| Requirement | How it is implemented |
+|---|---|
+| Remote server, good tools | 21 tools, Zod 4 schemas, annotations, recoverable errors (`isError`, never a thrown 500) |
+| Sign-in, many companies | API key per company → org + role (staff/manager); manager gates on add_product, add_supplier, create/receive PO, CSV import. Better Auth + D1 is the documented upgrade (needs real accounts) |
+| Tenant isolation everywhere | org from auth only; every query filtered by org_id; cross-tenant suite (3 tests) + barcode/CSV/history also org-scoped; no tool takes an org ID |
+| Business data | 3NF Neon schema, migrations 001 + 002, NeonStore + MemoryStore behind one interface |
+| Screens in the chat | 4 widgets (dashboard incl. analytics, adjust-stock form, low-stock alerts, PO card), model-chosen by intent via `ui` metadata |
+| Safe against attack | SECURITY.md threat model; parameterized queries; manager gates; CSV two-call confirm; injection test; no secrets in git (`.dev.vars.example` only) |
+| Proven and observable | 35 tests (store/tools/tenant/extras/evals); 30-prompt eval set with scripted runner (`npm run evals`); one JSON log line per request (`wrangler tail`) |
+| Production | Staging + production envs in wrangler.jsonc; DEPLOY.md release checklist + rollback; `scripts/check-architecture.sh` |
+| A price | $49/mo per company (app + weekly review) / $29 per completed review / $99 one-off CSV setup — CLIENT.md + below |
+
+## Capstone requirements — Extra rows (chosen)
+
+Each extra states the client need, why something simpler is not enough,
+and what it costs to run (all $0 on free tiers at demo scale).
+
+1. **Reference data and starter prompts (step 3).** Need: staff ask the
+   same questions every week; the model needs the catalog, supplier terms
+   and the weekly check as first-class context. Simpler (plain tools)
+   is not enough because resources are attachable context the model can
+   cite without a tool call. Cost: $0.
+2. **Know-how — weekly reorder review skill (step 10).** Need: the reorder
+   review is a repeatable procedure, not a single question; new staff
+   should follow the same steps. Simpler (a prompt) is not enough because
+   a skill is a reusable playbook the model can invoke by name, with the
+   per-company playbook served only to that company. Cost: $0. Fallback:
+   the `weekly-reorder-review` prompt does the same job in clients that
+   do not support Skills over MCP yet.
+3. **Background work — CSV import (step 12).** Need: a distributor's
+   existing catalog is hundreds of rows in a spreadsheet; typing them one
+   by one is not a product. Simpler (one-by-one `add_product`) is not
+   enough at that volume. Queues are the full step-12 answer; this build
+   does a synchronous import (≤200 KB, per-row errors reported, dry-run
+   preview first) because the client's catalogs fit in one call and a
+   queue would add a binding, a consumer and a dead-letter queue for no
+   customer benefit yet. Cost: $0. Queue plug-in point is documented in
+   NOTES/DEPLOY if a customer brings a 10,000-row price list.
+4. **Dashboard analytics, stock audit log, barcodes, reorder suggestions,
+   advanced search (my own extras, beyond the step-21 table).** Need:
+   a manager asks "where is our money sitting?" (value by category),
+   "who changed this stock?" (audit log), warehouse staff scan boxes
+   (barcode), and Monday's question is always "what do I order and from
+   whom, and what will it cost?" (reorder suggestions grouped by
+   supplier). Simpler (KPIs + low-stock list only) answers none of those.
+   Cost: $0 — all computed from data the server already holds.
+
+## Extra rows left out (one line each)
+
+- **Company sign-in (SSO):** no customer has asked to sign in with their
+  own identity provider yet.
+- **Enterprise tier (dedicated Neon database):** no customer requires a
+  dedicated database yet; shared tables + org scoping cover the brief.
+- **Search by meaning (pgvector):** ranked text search answers the
+  catalog questions today; embeddings need Workers AI + pgvector setup
+  and a measured retrieval set first.
+- **Fast, slightly stale data (KV cache):** catalogs are small; Neon
+  answers in milliseconds, so a cache would add staleness for no gain.
+- **Consistent per-user state (Durable Objects):** no draft must survive
+  a restart yet — POs are created in one call, and the CSV import is
+  preview-then-confirm instead of a multi-message draft.
+- **Multi-step job with waiting (Workflows):** PO approval is a manager
+  tap in the chat, not a workflow with waits and reminders, at this size.
+- **Long-running work (Tasks):** the month-end valuation is an on-demand
+  dashboard number, not a tracked background report, for now.
+- **Telling the client when something happens (Events):** no subscriber
+  exists yet; the client checks the dashboard and low-stock screen.
+- **Self-serve plans and billing (Stripe):** a bespoke build for one
+  client is invoiced, not self-served; Stripe test mode is the step-20
+  upgrade when Stockroom sells to many companies directly.
+- **Directory listing:** DISTRIBUTION.md holds the submission pack
+  (description, tags, screenshots list); nothing is submitted yet.
+
+## Steps 1–21 coverage (summary)
+
+| Steps | Status |
+|---|---|
+| 1 Hello world, 2 Tool design | Done — 21 tools, Zod schemas, annotations |
+| 3 Resources & prompts | Done — catalog, supplier terms, low-stock, inventory CSV, 2 prompts |
+| 4 Auth | Partial — API-key auth + roles now; Better Auth/SSO deferred (needs real accounts) |
+| 5 Relational DB, 6 Neon production | Done — 3NF schema, migrations, Neon driver; live-DB verification pending DATABASE_URL |
+| 7 Multi-tenancy | Done — org scoping + cross-tenant suite |
+| 8 Semantic search (pgvector) | Ranked text search now; pgvector + embeddings documented as next step |
+| 9 Generative UI (MCP Apps), 19 Dashboard | Done — 4 widgets, dashboard KPI + analytics |
+| 10 Skills over MCP | Done as a playbook resource + prompt (Skills extension still rolling out; plain-tool fallback works) |
+| 11 Durable Objects, 12 Queues, 13 Workflows, 14 Tasks, 15 Events | Left out except CSV import (sync, see above) — no client need yet; plug-in points documented |
+| 16 Security hardening | Done — SECURITY.md, validation, least-privilege tools, manager gates, two-call CSV confirm, injection test |
+| 17 Testing & observability | Done — 35 tests + 30-prompt eval set + structured request logs |
+| 18 Deploy & test | Ready — staging/production envs, DEPLOY.md; live verification pending Hamza's Cloudflare login |
+| 20 Billing & distribution | Pricing in CLIENT.md; Stripe checkout deferred; DISTRIBUTION.md pack written |
+| 21 Capstone | This app |
+
+## Evaluation results
+
+Scripted eval (`npm run evals`, `test/evals.test.ts`, 10 Dec 2026):
+**30/30 prompts pass** — every expected tool exists with the expected
+screen, and every canned call returns the expected result (including the
+refusal case: removing 999 sugar returns an error, stock unchanged).
+Cross-tenant suite: 3/3 pass. Full suite: **35/35 tests pass**
+(`npm test`, 10 Dec 2026). Live `wrangler dev` check: server answers
+over Streamable HTTP (dashboard KPIs 8 products / 254 units / $1,619.20 /
+6 low / 1 out / 1 oversold; low-stock lowest-first; adjust works;
+overdraw refused with `isError`; widget HTML served from `ui://`).
+
+Manual pass (30 prompts asked in claude.ai and ChatGPT, recording which
+tool the model actually chose): **pending live deploy** — the eval
+prompts are in `test/eval-set.json`; run them after connecting the live
+URL and record first-pass vs final results here.
+
+## Setup steps
+
+Prerequisites: Node.js 24+, npm. No accounts needed locally.
+
+```bash
+cd step-21-capstone-mcp-app
+npm install
+npm run build     # required on a fresh clone (widgets are build output)
+npm test          # 35 tests
+npm run evals     # 30-prompt eval set
+npm run dev       # http://localhost:8787 — /health, /mcp (Streamable HTTP)
+```
+
+Deploy: `cp .dev.vars.example .dev.vars`, set `DATABASE_URL` (Neon
+pooled string) and `STOCKROOM_API_KEYS`, `npx wrangler login`,
+`npm run deploy` (production) or `npm run deploy -- --env staging`.
+Full checklist + rollback: DEPLOY.md.
+
+## Demo script (≤3 min video)
+
+1. "Show me the inventory dashboard" — KPI cards, value-by-category bars,
+   top products, recent movements. (30s)
+2. "What's low on stock?" — low-stock alerts, lowest first, with reorder
+   quantities and suppliers. (30s)
+3. "What should we reorder this week?" — suggestions grouped by supplier
+   with estimated cost; note oil + sugar are skipped (already on PO
+   `po_1001`). (30s)
+4. "Add 20 cooking oil, purchase received" — adjust-stock form, stock
+   18 → 38; "Remove 999 sugar" — refused. (30s)
+5. "Create a purchase order with Karachi Wholesale Traders for 50 cooking
+   oil at $3.40, then receive it" — PO card, stock rises, second receive
+   refused. (30s)
+
+## Price
+
+- **$49/month per company** — app + weekly reorder review included.
+- **$29 per completed reorder review** — service-only, no app.
+- Setup (import existing catalog from CSV): one-off **$99**.
+- Running cost at demo/small scale: **$0/mo** (Cloudflare Workers free
+  tier + Neon free tier). First paid step would be Neon Scale ($19/mo).
+  See CLIENT.md for the cost math.
+
+## Required reading (capstone)
+
+I read "Sell the work, not the software" and the three pages after it
+(how AI-native firms change industries; how to start such a firm; the
+numbers and the risks). The argument that decided my first service: sell
+the finished work, not the tool — the price follows the result, the
+sign-off is the product, and the best first industries are work that is
+already outsourced, repeats weekly or monthly, has a checkable result,
+ends in one priced deliverable and needs no licence I cannot get.
+The weekly reorder review fits all six: distributors already do it every
+Monday, the result (a proposed purchase order per supplier) is checkable
+against stock, and a manager signs it off. So the first service I would
+sell is the **weekly reorder review as a done-for-you service** — Stockroom
+runs the review for a distributor every Monday, proposes the orders, and
+the distributor just confirms. Sell it to small distributors and
+retailers (5–50 staff) who already buy from wholesalers on WhatsApp.
+Price: **$29 per completed reorder review**, or **$49/month per company**
+for the app + review (see CLIENT.md for the cost math). Sell first,
+automate second, scale third: one paid pilot, then the numbers, then
+more clients on the same standard service — and never reuse one client's
+data for another (the pages' own warning: one client's data reaching
+another is the fastest way to lose every client at once, which is why
+tenant isolation is tested on every release here).
+
+## What I learned
+
+- MCP Apps is one standard (`ui://` resources + the `App` bridge), not two
+  — the same widget works in Claude and ChatGPT if you use only the
+  official ext-apps APIs.
+- The hardest part isn't the tools, it's the trust boundary: the org must
+  come from auth, and safety rules (no negative stock, no double receive)
+  must live in code, because the model will happily do what a prompt says.
+
+## What was hard, and how I got past it
+
+- The `agents` package pins `@modelcontextprotocol/server@2.4.0` exactly;
+  npm refused 2.5.0 until I pinned it, and vitest's vite wanted esbuild
+  0.27/0.28. Fixed by pinning both versions in package.json.
+- Worker `env` doesn't reach the MCP factory, so per-request data (org,
+  DATABASE_URL) travels in `authInfo.extra`, which the fetch wrapper
+  fills in after validating the API key. Documented in src/index.ts.
+- Roles had to be real, not decorative: staff keys are issued with
+  `{"org": "...", "role": "staff"}` and the manager gate is checked
+  inside every restricted tool, with tests proving a staff call is
+  refused and the data is unchanged.
+
+## What I will learn next on my own
+
+- Better Auth organization plugin + D1, to replace API keys with real
+  sign-in; pgvector semantic search over supplier terms and the catalog.
