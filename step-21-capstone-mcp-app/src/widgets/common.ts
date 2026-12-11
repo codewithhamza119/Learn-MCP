@@ -68,6 +68,32 @@ export function money(n: unknown): string {
   return `$${Number.isFinite(v) ? v.toFixed(2) : "0.00"}`;
 }
 
+/**
+ * Unwrap a `ui/tool-result` notification into the tool's structuredContent.
+ *
+ * ROOT-CAUSE FIX (11 Dec 2026): every widget read
+ * `params.result.structuredContent` — but per the MCP Apps spec
+ * (`McpUiToolResultNotification.params: CallToolResult`) the notification
+ * params ARE the CallToolResult, so `params.result` is always undefined
+ * and the widget rendered "No product data yet" forever, in every host.
+ * The card opening (handshake) worked; the data path never did.
+ * Accept the spec shape first, and the wrapped shape as a fallback in
+ * case a host ever nests the result.
+ */
+export function toolResultStructured<T>(params: unknown): T | undefined {
+  const p = params as { structuredContent?: T; result?: { structuredContent?: T } } | null | undefined;
+  return p?.structuredContent ?? p?.result?.structuredContent;
+}
+
+/** Same unwrap for the human-readable text block of a tool result. */
+export function toolResultText(params: unknown): string | undefined {
+  const p = params as {
+    content?: { type?: string; text?: string }[];
+    result?: { content?: { type?: string; text?: string }[] };
+  } | null | undefined;
+  return p?.content?.[0]?.text ?? p?.result?.content?.[0]?.text;
+}
+
 export function stockBadge(p: { totalStock: number; minQuantity: number; isOversold?: boolean; isLow?: boolean }): string {
   if (p.isOversold) return `<span class="badge over">OVERSOLD</span>`;
   if (p.totalStock === 0) return `<span class="badge out">OUT OF STOCK</span>`;

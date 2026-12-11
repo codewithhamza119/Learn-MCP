@@ -88,6 +88,62 @@ export interface Order {
   createdAt: string;
 }
 
+/**
+ * Audit trail entry — WHO did WHAT, WHEN. Real inventory systems (Zoho,
+ * inFlow, Sortly) all keep one; without it a stock discrepancy is
+ * unanswerable. The actor is the API key's role (manager/staff) — this
+ * auth model has no per-user identity, so the role + company IS the actor;
+ * per-user audit is a Better Auth follow-up (see NOTES.md).
+ */
+export interface AuditEvent {
+  id: string;
+  orgId: string;
+  /** Dotted action, e.g. "stock.adjusted", "product.added", "po.received". */
+  action: string;
+  /** Role of the key that performed it: "manager" | "staff". */
+  actorRole: string;
+  /** What kind of thing changed: product | supplier | purchase_order | order | location | stock | catalog. */
+  entityType: string;
+  /** SKU, supplier id, PO id, order id or location name. */
+  entityId: string;
+  /** Human-readable one-liner, e.g. "Adjusted SKU-LAP-001 by -2 (sale)". */
+  summary: string;
+  createdAt: string;
+}
+
+export interface InventoryReport {
+  periodDays: number;
+  totalProducts: number;
+  totalUnits: number;
+  totalStockValue: number;
+  valueByCategory: { category: string; value: number; units: number }[];
+  /** Stock movements inside the period: units in, units out, net, entries. */
+  movementSummary: { inboundUnits: number; outboundUnits: number; netUnits: number; count: number };
+  /** Most-moved products in the period, by absolute units moved. */
+  topMovers: { sku: string; name: string; unitsMoved: number; netDelta: number }[];
+  /** Money actually spent, by supplier. Lifetime, not period-scoped:
+   *  received POs carry no received timestamp, so "spent in the last N
+   *  days" is not computable — storing a received_at is a follow-up. */
+  supplierSpend: { supplierId: string; supplierName: string; totalSpend: number; poCount: number }[];
+}
+
+export interface SupplierPerformance {
+  supplierId: string;
+  supplierName: string;
+  totalPOs: number;
+  draftPOs: number;
+  orderedPOs: number;
+  receivedPOs: number;
+  cancelledPOs: number;
+  /** USD actually spent: received POs only (ordered-but-not-received is not spend). */
+  receivedSpend: number;
+  /** Units received across received POs. */
+  itemsSupplied: number;
+  /** Products that list this supplier as preferred (reorder source). */
+  productsLinked: number;
+  lastPoAt: string | null;
+}
+
 export interface Dashboard {
   totalProducts: number;
   totalUnits: number;
@@ -141,8 +197,12 @@ export interface Store {
   addSupplier(orgId: string, input: Omit<Supplier, "id" | "orgId">): Promise<Supplier>;
   /** Delete a supplier. Refused while a product or purchase order references it. */
   deleteSupplier(orgId: string, supplierId: string): Promise<{ id: string; name: string }>;
-  createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[]): Promise<PurchaseOrder>;
+  createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[], opts?: { draft?: boolean }): Promise<PurchaseOrder>;
   listPurchaseOrders(orgId: string): Promise<PurchaseOrder[]>;
+  /** Submit a draft purchase order (draft -> ordered). Managers only. A draft
+   *  cannot be received until it is submitted — receiving is the step that
+   *  adds stock, so it must never happen to an unapproved draft. */
+  submitPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder>;
   receivePurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder>;
   listMovements(orgId: string, sku?: string, limit?: number): Promise<StockMovement[]>;
   getDashboard(orgId: string): Promise<Dashboard>;
@@ -155,6 +215,17 @@ export interface Store {
   deleteProduct(orgId: string, sku: string): Promise<{ sku: string; cancelledOrders: number }>;
   /** Cancel a draft/ordered purchase order. Received POs cannot be cancelled. */
   cancelPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder>;
+  /** Append an audit entry. Best-effort by design: callers never let a
+   *  failed audit write fail the business mutation it describes. */
+  recordAudit(orgId: string, event: Omit<AuditEvent, "id" | "orgId" | "createdAt">): Promise<void>;
+  /** Audit trail, newest first. Filter by dotted action (e.g. "stock.adjusted"). */
+  listAuditEvents(orgId: string, opts?: { action?: string; limit?: number }): Promise<AuditEvent[]>;
+  /** Inventory report for the last N days: valuation, movement summary,
+   *  top movers and supplier spend from received POs. */
+  getInventoryReport(orgId: string, periodDays: number): Promise<InventoryReport>;
+  /** Per-supplier performance: PO counts by status, spend actually received,
+   *  units supplied, products linked, last PO date. */
+  getSupplierPerformance(orgId: string): Promise<SupplierPerformance[]>;
 }
 
 export class StockroomError extends Error {
@@ -273,6 +344,7 @@ interface OrgState {
   purchaseOrders: Map<string, PurchaseOrder>;
   orders: Map<string, Order>;
   movements: StockMovement[];
+  audit: AuditEvent[];
 }
 
 export class MemoryStore implements Store {
@@ -289,6 +361,7 @@ export class MemoryStore implements Store {
         purchaseOrders: new Map(),
         orders: new Map(),
         movements: [],
+        audit: [],
       };
       this.orgs.set(orgId, s);
       this.seed(orgId, s);
@@ -547,7 +620,7 @@ export class MemoryStore implements Store {
     return { id: supplierId, name: sup.name };
   }
 
-  async createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[]): Promise<PurchaseOrder> {
+  async createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[], opts?: { draft?: boolean }): Promise<PurchaseOrder> {
     const s = this.state(orgId);
     const supplier = s.suppliers.get(supplierId);
     if (!supplier) throw new StockroomError(`No supplier with id ${supplierId}.`, "not_found");
@@ -560,8 +633,17 @@ export class MemoryStore implements Store {
       if (it.unitPrice < 0) throw new StockroomError(`Unit price for ${it.sku} cannot be negative.`, "validation");
       poItems.push({ productId: p.id, sku: p.sku, qty: it.qty, unitPrice: it.unitPrice });
     }
-    const po: PurchaseOrder = { id: newId("po"), orgId, supplierId, supplierName: supplier.name, status: "ordered", items: poItems, createdAt: new Date().toISOString() };
+    const po: PurchaseOrder = { id: newId("po"), orgId, supplierId, supplierName: supplier.name, status: opts?.draft ? "draft" : "ordered", items: poItems, createdAt: new Date().toISOString() };
     s.purchaseOrders.set(po.id, po);
+    return po;
+  }
+
+  async submitPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder> {
+    const s = this.state(orgId);
+    const po = s.purchaseOrders.get(poId);
+    if (!po) throw new StockroomError(`No purchase order ${poId}.`, "not_found");
+    if (po.status !== "draft") throw new StockroomError(`Purchase order ${poId} is ${po.status}, not a draft — only drafts can be submitted.`, "conflict");
+    po.status = "ordered";
     return po;
   }
 
@@ -573,6 +655,7 @@ export class MemoryStore implements Store {
     const s = this.state(orgId);
     const po = s.purchaseOrders.get(poId);
     if (!po) throw new StockroomError(`No purchase order ${poId}.`, "not_found");
+    if (po.status === "draft") throw new StockroomError(`Purchase order ${poId} is still a draft — submit it first before receiving.`, "conflict");
     if (po.status === "received") throw new StockroomError(`Purchase order ${poId} was already received — refusing to add stock twice.`, "conflict");
     if (po.status === "cancelled") throw new StockroomError(`Purchase order ${poId} is cancelled and cannot be received.`, "conflict");
     const locId = [...s.locations.values()][0].id;
@@ -688,6 +771,90 @@ export class MemoryStore implements Store {
     po.status = "cancelled";
     return po;
   }
+
+  async recordAudit(orgId: string, event: Omit<AuditEvent, "id" | "orgId" | "createdAt">): Promise<void> {
+    const s = this.state(orgId);
+    s.audit.push({ id: newId("aud"), orgId, ...event, createdAt: new Date().toISOString() });
+  }
+
+  async listAuditEvents(orgId: string, opts?: { action?: string; limit?: number }): Promise<AuditEvent[]> {
+    const s = this.state(orgId);
+    const all = opts?.action ? s.audit.filter((e) => e.action === opts.action) : s.audit;
+    return [...all].reverse().slice(0, opts?.limit ?? 50);
+  }
+
+  async getInventoryReport(orgId: string, periodDays: number): Promise<InventoryReport> {
+    const s = this.state(orgId);
+    const products = [...s.products.values()].map((p) => this.withStock(s, p));
+    const totalUnits = products.reduce((n, p) => n + p.totalStock, 0);
+    const totalStockValue = Math.round(products.reduce((n, p) => n + p.totalStock * p.price, 0) * 100) / 100;
+    const byCat = new Map<string, { value: number; units: number }>();
+    for (const p of products) {
+      const c = byCat.get(p.category) ?? { value: 0, units: 0 };
+      c.value += p.totalStock * p.price;
+      c.units += p.totalStock;
+      byCat.set(p.category, c);
+    }
+    const valueByCategory = [...byCat.entries()]
+      .map(([category, v]) => ({ category, value: Math.round(v.value * 100) / 100, units: v.units }))
+      .sort((a, b) => b.value - a.value);
+    // Movements inside the period only; supplier spend is lifetime because
+    // received POs carry no received timestamp (see InventoryReport).
+    const since = Date.now() - periodDays * 86_400_000;
+    const inPeriod = s.movements.filter((m) => Date.parse(m.createdAt) >= since);
+    let inboundUnits = 0, outboundUnits = 0, netUnits = 0;
+    const bySku = new Map<string, { unitsMoved: number; netDelta: number }>();
+    for (const m of inPeriod) {
+      if (m.delta > 0) inboundUnits += m.delta;
+      else outboundUnits += -m.delta;
+      netUnits += m.delta;
+      const agg = bySku.get(m.sku) ?? { unitsMoved: 0, netDelta: 0 };
+      agg.unitsMoved += Math.abs(m.delta);
+      agg.netDelta += m.delta;
+      bySku.set(m.sku, agg);
+    }
+    const topMovers = [...bySku.entries()]
+      .map(([sku, agg]) => ({ sku, name: s.products.get(sku)?.name ?? sku, unitsMoved: agg.unitsMoved, netDelta: agg.netDelta }))
+      .sort((a, b) => b.unitsMoved - a.unitsMoved)
+      .slice(0, 5);
+    const spendBySupplier = new Map<string, { totalSpend: number; poCount: number }>();
+    for (const po of s.purchaseOrders.values()) {
+      if (po.status !== "received") continue;
+      const agg = spendBySupplier.get(po.supplierId) ?? { totalSpend: 0, poCount: 0 };
+      agg.totalSpend = Math.round((agg.totalSpend + po.items.reduce((n, i) => n + i.qty * i.unitPrice, 0)) * 100) / 100;
+      agg.poCount += 1;
+      spendBySupplier.set(po.supplierId, agg);
+    }
+    const supplierSpend = [...spendBySupplier.entries()]
+      .map(([supplierId, agg]) => ({ supplierId, supplierName: s.suppliers.get(supplierId)?.name ?? supplierId, ...agg }))
+      .sort((a, b) => b.totalSpend - a.totalSpend);
+    return {
+      periodDays, totalProducts: products.length, totalUnits, totalStockValue, valueByCategory,
+      movementSummary: { inboundUnits, outboundUnits, netUnits, count: inPeriod.length },
+      topMovers, supplierSpend,
+    };
+  }
+
+  async getSupplierPerformance(orgId: string): Promise<SupplierPerformance[]> {
+    const s = this.state(orgId);
+    return [...s.suppliers.values()].map((sup) => {
+      const pos = [...s.purchaseOrders.values()].filter((po) => po.supplierId === sup.id);
+      const received = pos.filter((po) => po.status === "received");
+      return {
+        supplierId: sup.id,
+        supplierName: sup.name,
+        totalPOs: pos.length,
+        draftPOs: pos.filter((po) => po.status === "draft").length,
+        orderedPOs: pos.filter((po) => po.status === "ordered").length,
+        receivedPOs: received.length,
+        cancelledPOs: pos.filter((po) => po.status === "cancelled").length,
+        receivedSpend: Math.round(received.reduce((n, po) => n + po.items.reduce((m, i) => m + i.qty * i.unitPrice, 0), 0) * 100) / 100,
+        itemsSupplied: received.reduce((n, po) => n + po.items.reduce((m, i) => m + i.qty, 0), 0),
+        productsLinked: [...s.products.values()].filter((p) => p.supplierId === sup.id).length,
+        lastPoAt: pos.length ? [...pos].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0].createdAt : null,
+      };
+    }).sort((a, b) => b.receivedSpend - a.receivedSpend || a.supplierName.localeCompare(b.supplierName));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -742,6 +909,11 @@ export class NeonStore implements Store {
       await sql`CREATE TABLE IF NOT EXISTS po_items (po_id TEXT NOT NULL REFERENCES purchase_orders(id), product_id TEXT NOT NULL REFERENCES products(id), qty INT NOT NULL, unit_price NUMERIC(12,2) NOT NULL, PRIMARY KEY(po_id, product_id))`;
       await sql`CREATE TABLE IF NOT EXISTS stock_movements (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, delta INT NOT NULL, reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ DEFAULT now())`;
       await sql`CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, qty INT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TIMESTAMPTZ DEFAULT now())`;
+      // Migration 003 (db/migrations/003_audit_log.sql): audit trail — who
+      // did what, when. Actor is the API key's role (no per-user identity in
+      // this auth model); per-user audit is a Better Auth follow-up.
+      await sql`CREATE TABLE IF NOT EXISTS audit_events (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), action TEXT NOT NULL, actor_role TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ DEFAULT now())`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_audit_org_action ON audit_events(org_id, action)`;
       // Migration 002 (db/migrations/002_barcodes_suppliers.sql): barcode + preferred supplier on products.
       await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT`;
       await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS supplier_id TEXT REFERENCES suppliers(id)`;
@@ -948,6 +1120,11 @@ export class NeonStore implements Store {
     const sql = this.client();
     await sql`UPDATE stock SET quantity = quantity - ${qty} WHERE product_id = ${current.id} AND location_id = ${fromLocationId}`;
     await sql`INSERT INTO stock (product_id, location_id, quantity) VALUES (${current.id}, ${toLocationId}, ${qty}) ON CONFLICT (product_id, location_id) DO UPDATE SET quantity = stock.quantity + EXCLUDED.quantity`;
+    // Log the move like MemoryStore does (delta 0 — total stock unchanged):
+    // without this, a move is invisible in stock history on Neon.
+    const toRows = await sql`SELECT name FROM locations WHERE org_id = ${orgId} AND id = ${toLocationId} LIMIT 1`;
+    const toName = toRows.length > 0 ? String(toRows[0].name) : toLocationId;
+    await sql`INSERT INTO stock_movements (id, org_id, sku, delta, reason) VALUES (${`mov_${Math.random().toString(36).slice(2)}`}, ${orgId}, ${current.sku}, ${0}, ${`moved ${qty} to ${toName}`})`;
     const after = await this.getProduct(orgId, sku);
     if (!after) throw new StockroomError("Product could not be read back after move.", "conflict");
     return after;
@@ -1004,13 +1181,14 @@ export class NeonStore implements Store {
     return { id: supplierId, name: String(rows[0].name) };
   }
 
-  async createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[]): Promise<PurchaseOrder> {
+  async createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[], opts?: { draft?: boolean }): Promise<PurchaseOrder> {
     const sql = this.client();
     const sup = await sql`SELECT * FROM suppliers WHERE org_id = ${orgId} AND id = ${supplierId} LIMIT 1`;
     if (sup.length === 0) throw new StockroomError(`No supplier with id ${supplierId}.`, "not_found");
     if (items.length === 0) throw new StockroomError("A purchase order needs at least one item.", "validation");
     const poId = `po_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-    await sql`INSERT INTO purchase_orders (id, org_id, supplier_id, status) VALUES (${poId}, ${orgId}, ${supplierId}, 'ordered')`;
+    const status = opts?.draft ? "draft" : "ordered";
+    await sql`INSERT INTO purchase_orders (id, org_id, supplier_id, status) VALUES (${poId}, ${orgId}, ${supplierId}, ${status})`;
     const poItems: PurchaseOrderItem[] = [];
     for (const it of items) {
       const p = await this.getProduct(orgId, it.sku);
@@ -1018,7 +1196,17 @@ export class NeonStore implements Store {
       await sql`INSERT INTO po_items (po_id, product_id, qty, unit_price) VALUES (${poId}, ${p.id}, ${it.qty}, ${it.unitPrice})`;
       poItems.push({ productId: p.id, sku: p.sku, qty: it.qty, unitPrice: it.unitPrice });
     }
-    return { id: poId, orgId, supplierId, supplierName: String(sup[0].name), status: "ordered", items: poItems, createdAt: new Date().toISOString() };
+    return { id: poId, orgId, supplierId, supplierName: String(sup[0].name), status, items: poItems, createdAt: new Date().toISOString() };
+  }
+
+  async submitPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder> {
+    const pos = await this.listPurchaseOrders(orgId);
+    const po = pos.find((p) => p.id === poId);
+    if (!po) throw new StockroomError(`No purchase order ${poId}.`, "not_found");
+    if (po.status !== "draft") throw new StockroomError(`Purchase order ${poId} is ${po.status}, not a draft — only drafts can be submitted.`, "conflict");
+    const sql = this.client();
+    await sql`UPDATE purchase_orders SET status = 'ordered' WHERE id = ${poId} AND org_id = ${orgId}`;
+    return { ...po, status: "ordered" };
   }
 
   async listPurchaseOrders(orgId: string): Promise<PurchaseOrder[]> {
@@ -1042,6 +1230,7 @@ export class NeonStore implements Store {
     const pos = await this.listPurchaseOrders(orgId);
     const po = pos.find((p) => p.id === poId);
     if (!po) throw new StockroomError(`No purchase order ${poId}.`, "not_found");
+    if (po.status === "draft") throw new StockroomError(`Purchase order ${poId} is still a draft — submit it first before receiving.`, "conflict");
     if (po.status === "received") throw new StockroomError(`Purchase order ${poId} was already received — refusing to add stock twice.`, "conflict");
     if (po.status === "cancelled") throw new StockroomError(`Purchase order ${poId} is cancelled and cannot be received.`, "conflict");
     const locs = await this.listLocations(orgId);
@@ -1143,5 +1332,108 @@ export class NeonStore implements Store {
     const sql = this.client();
     await sql`UPDATE purchase_orders SET status = 'cancelled' WHERE id = ${poId} AND org_id = ${orgId}`;
     return { ...po, status: "cancelled" };
+  }
+
+  async recordAudit(orgId: string, event: Omit<AuditEvent, "id" | "orgId" | "createdAt">): Promise<void> {
+    const sql = this.client();
+    const id = `aud_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    await sql`INSERT INTO audit_events (id, org_id, action, actor_role, entity_type, entity_id, summary) VALUES (${id}, ${orgId}, ${event.action}, ${event.actorRole}, ${event.entityType}, ${event.entityId}, ${event.summary})`;
+  }
+
+  async listAuditEvents(orgId: string, opts?: { action?: string; limit?: number }): Promise<AuditEvent[]> {
+    const sql = this.client();
+    const limit = opts?.limit ?? 50;
+    const rows = opts?.action
+      ? await sql`SELECT * FROM audit_events WHERE org_id = ${orgId} AND action = ${opts.action} ORDER BY created_at DESC LIMIT ${limit}`
+      : await sql`SELECT * FROM audit_events WHERE org_id = ${orgId} ORDER BY created_at DESC LIMIT ${limit}`;
+    return rows.map((r) => ({
+      id: String(r.id), orgId: String(r.org_id), action: String(r.action), actorRole: String(r.actor_role),
+      entityType: String(r.entity_type), entityId: String(r.entity_id), summary: String(r.summary ?? ""),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  async getInventoryReport(orgId: string, periodDays: number): Promise<InventoryReport> {
+    const { products, total } = await this.listProducts(orgId, { limit: 1000 });
+    const totalUnits = products.reduce((n, p) => n + p.totalStock, 0);
+    const totalStockValue = Math.round(products.reduce((n, p) => n + p.totalStock * p.price, 0) * 100) / 100;
+    const byCat = new Map<string, { value: number; units: number }>();
+    for (const p of products) {
+      const c = byCat.get(p.category) ?? { value: 0, units: 0 };
+      c.value += p.totalStock * p.price;
+      c.units += p.totalStock;
+      byCat.set(p.category, c);
+    }
+    const valueByCategory = [...byCat.entries()]
+      .map(([category, v]) => ({ category, value: Math.round(v.value * 100) / 100, units: v.units }))
+      .sort((a, b) => b.value - a.value);
+    const sql = this.client();
+    const moveRows = await sql`SELECT sku, delta FROM stock_movements WHERE org_id = ${orgId} AND created_at >= now() - INTERVAL '1 day' * ${periodDays}`;
+    let inboundUnits = 0, outboundUnits = 0, netUnits = 0;
+    const bySku = new Map<string, { unitsMoved: number; netDelta: number }>();
+    for (const r of moveRows) {
+      const delta = Number(r.delta);
+      if (delta > 0) inboundUnits += delta;
+      else outboundUnits += -delta;
+      netUnits += delta;
+      const agg = bySku.get(String(r.sku)) ?? { unitsMoved: 0, netDelta: 0 };
+      agg.unitsMoved += Math.abs(delta);
+      agg.netDelta += delta;
+      bySku.set(String(r.sku), agg);
+    }
+    const nameBySku = new Map(products.map((p) => [p.sku, p.name]));
+    const topMovers = [...bySku.entries()]
+      .map(([sku, agg]) => ({ sku, name: nameBySku.get(sku) ?? sku, unitsMoved: agg.unitsMoved, netDelta: agg.netDelta }))
+      .sort((a, b) => b.unitsMoved - a.unitsMoved)
+      .slice(0, 5);
+    // Lifetime spend (received POs carry no received timestamp — same
+    // documented limitation as in MemoryStore).
+    const spendRows = await sql`SELECT po.supplier_id AS supplier_id, s.name AS supplier_name, SUM(pi.qty * pi.unit_price) AS total_spend, COUNT(DISTINCT po.id) AS po_count FROM purchase_orders po JOIN po_items pi ON pi.po_id = po.id JOIN suppliers s ON s.id = po.supplier_id WHERE po.org_id = ${orgId} AND po.status = 'received' GROUP BY po.supplier_id, s.name ORDER BY total_spend DESC`;
+    const supplierSpend = spendRows.map((r) => ({
+      supplierId: String(r.supplier_id), supplierName: String(r.supplier_name),
+      totalSpend: Math.round(Number(r.total_spend) * 100) / 100, poCount: Number(r.po_count),
+    }));
+    return {
+      periodDays, totalProducts: total, totalUnits, totalStockValue, valueByCategory,
+      movementSummary: { inboundUnits, outboundUnits, netUnits, count: moveRows.length },
+      topMovers, supplierSpend,
+    };
+  }
+
+  async getSupplierPerformance(orgId: string): Promise<SupplierPerformance[]> {
+    const sql = this.client();
+    const sups = await this.listSuppliers(orgId);
+    const countRows = await sql`SELECT supplier_id, status, COUNT(*) AS n FROM purchase_orders WHERE org_id = ${orgId} GROUP BY supplier_id, status`;
+    const spendRows = await sql`SELECT po.supplier_id AS supplier_id, SUM(pi.qty * pi.unit_price) AS spend, SUM(pi.qty) AS units FROM purchase_orders po JOIN po_items pi ON pi.po_id = po.id WHERE po.org_id = ${orgId} AND po.status = 'received' GROUP BY po.supplier_id`;
+    const linkedRows = await sql`SELECT supplier_id, COUNT(*) AS n FROM products WHERE org_id = ${orgId} AND supplier_id IS NOT NULL GROUP BY supplier_id`;
+    const lastRows = await sql`SELECT supplier_id, MAX(created_at) AS last_po FROM purchase_orders WHERE org_id = ${orgId} GROUP BY supplier_id`;
+    const counts = new Map<string, Record<string, number>>();
+    for (const r of countRows) {
+      const m = counts.get(String(r.supplier_id)) ?? {};
+      m[String(r.status)] = Number(r.n);
+      counts.set(String(r.supplier_id), m);
+    }
+    const spend = new Map<string, { spend: number; units: number }>(
+      spendRows.map((r) => [String(r.supplier_id), { spend: Number(r.spend), units: Number(r.units) }]),
+    );
+    const linked = new Map<string, number>(linkedRows.map((r) => [String(r.supplier_id), Number(r.n)]));
+    const last = new Map<string, string>(lastRows.map((r) => [String(r.supplier_id), String(r.last_po)]));
+    return sups.map((sup) => {
+      const c = counts.get(sup.id) ?? {};
+      const sp = spend.get(sup.id) ?? { spend: 0, units: 0 };
+      return {
+        supplierId: sup.id,
+        supplierName: sup.name,
+        totalPOs: (c.draft ?? 0) + (c.ordered ?? 0) + (c.received ?? 0) + (c.cancelled ?? 0),
+        draftPOs: c.draft ?? 0,
+        orderedPOs: c.ordered ?? 0,
+        receivedPOs: c.received ?? 0,
+        cancelledPOs: c.cancelled ?? 0,
+        receivedSpend: Math.round(sp.spend * 100) / 100,
+        itemsSupplied: sp.units,
+        productsLinked: linked.get(sup.id) ?? 0,
+        lastPoAt: last.get(sup.id) ?? null,
+      };
+    }).sort((a, b) => b.receivedSpend - a.receivedSpend || a.supplierName.localeCompare(b.supplierName));
   }
 }

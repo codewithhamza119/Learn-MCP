@@ -2,7 +2,7 @@
 // Used by `get_dashboard` and `list_products` (both return structuredContent
 // the widget can render: KPIs when present, products table when present).
 import { App } from "@modelcontextprotocol/ext-apps";
-import { CSS, esc, money, stockBadge, stockBar, mountCss } from "./common.js";
+import { CSS, esc, money, stockBadge, stockBar, mountCss, toolResultStructured } from "./common.js";
 
 mountCss();
 const root = document.getElementById("app")!;
@@ -15,6 +15,16 @@ interface ProductRow {
 
 let data: Record<string, unknown> = {};
 let filter = "";
+let gotData = false;
+
+function applyResult(params: unknown): void {
+  const sc = toolResultStructured<Record<string, unknown>>(params);
+  if (sc) {
+    data = { ...data, ...sc };
+    gotData = true;
+    render();
+  }
+}
 
 function render(): void {
   const kpis = [
@@ -95,18 +105,31 @@ function render(): void {
 }
 
 const app = new App({ name: "stockroom-dashboard", version: "1.0.0" });
-app.ontoolresult = (params) => {
-  const result = (params as unknown as { result?: { structuredContent?: Record<string, unknown> } }).result;
-  if (result?.structuredContent) {
-    data = { ...data, ...result.structuredContent };
-    render();
-  }
-};
+app.ontoolresult = (params) => applyResult(params);
 app.ontoolinput = () => render();
 // Complete the MCP Apps handshake (ui/initialize). Without connect() the
 // host never learns the widget is ready and ChatGPT times the card out —
 // Claude tolerates a missing handshake, ChatGPT does not. Handlers are
 // registered first so no one-shot notification is missed. If the host does
 // not answer, the static render above still stands.
-app.connect().catch((e) => console.warn("[stockroom] widget connect failed:", e));
+//
+// Self-fetch fallback: some hosts never deliver `ui/tool-result` to the
+// widget (the card opens but stays empty). If no result arrived shortly
+// after the handshake, the widget calls the read-only `get_dashboard`
+// tool itself through the App bridge and renders that. The tool call is
+// re-checked server-side against the same company, exactly like a model
+// call, so no data can leak across companies.
+app.connect()
+  .then(() => {
+    setTimeout(async () => {
+      if (gotData) return;
+      try {
+        const res = await app.callServerTool({ name: "get_dashboard", arguments: {} });
+        applyResult(res);
+      } catch (e) {
+        console.warn("[stockroom] dashboard self-fetch failed:", e);
+      }
+    }, 1000);
+  })
+  .catch((e) => console.warn("[stockroom] widget connect failed:", e));
 render();

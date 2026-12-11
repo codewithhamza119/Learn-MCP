@@ -42,7 +42,7 @@ describe("tools over MCP", () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name);
-    for (const n of ["stockroom_greet", "list_products", "get_product", "lookup_by_barcode", "add_product", "delete_product", "adjust_stock", "move_stock", "list_locations", "add_location", "get_low_stock", "search_products", "get_stock_history", "get_reorder_suggestions", "export_inventory_csv", "import_products_csv", "list_suppliers", "add_supplier", "delete_supplier", "create_purchase_order", "list_purchase_orders", "receive_purchase_order", "cancel_purchase_order", "create_order", "cancel_order", "get_dashboard"]) {
+    for (const n of ["stockroom_greet", "list_products", "get_product", "lookup_by_barcode", "add_product", "delete_product", "adjust_stock", "move_stock", "list_locations", "add_location", "get_low_stock", "search_products", "get_stock_history", "get_reorder_suggestions", "export_inventory_csv", "import_products_csv", "list_suppliers", "add_supplier", "delete_supplier", "create_purchase_order", "list_purchase_orders", "receive_purchase_order", "cancel_purchase_order", "create_order", "cancel_order", "get_dashboard", "get_audit_log", "get_daily_briefing", "get_inventory_report", "get_supplier_performance", "submit_purchase_order"]) {
       expect(names).toContain(n);
     }
     const dash = tools.find((t) => t.name === "get_dashboard")!;

@@ -19,11 +19,20 @@ most code is written with AI help, the shape is what gets governed.
    re-checked against the caller's company server-side.
 5. **No request state in module scope.** `createMcpHandler` builds a fresh
    `McpServer` per request. The only module-level state is the local-dev
-   `MemoryStore` (a stand-in for the database) and the static widget HTML.
+   `MemoryStore` (a stand-in for the database), the static widget HTML,
+   and the per-company rate-limiter counters in `src/rate-limit.ts`
+   (isolate memory — see NOTES.md for why that is not a global limit).
 6. **Writes are explicit.** Mutating tools validate with Zod, enforce
    manager gates where required, and return recoverable errors (`isError`)
    instead of throwing. The CSV import additionally requires a dry-run
    preview + explicit confirm.
+7. **Every mutation leaves an audit trail.** After a successful write the
+   tool handler records one event (`store.recordAudit`, action +
+   actor role + entity + summary) in the `audit_events` table. The audit
+   write is awaited inside the handler — a fire-and-forget write after
+   the response is dropped when the Worker isolate suspends (verified
+   live 11 Dec 2026) — and a failed audit write never fails the mutation
+   it describes.
 
 ## Check
 
@@ -39,6 +48,7 @@ bash scripts/check-architecture.sh
 ```
 Client (Claude/ChatGPT)
   → GET/POST /mcp  (fetch wrapper: resolveOrg from Authorization header, or `?api_key=` for clients that cannot send a header — ChatGPT)
+  → per-company rate limit (429 when the minute budget is spent)
   → createMcpHandler factory → buildServer(org, store, widgets)
   → tool handler (Zod input → needManager? → store method, org-scoped)
   → { text, structuredContent } → model + widget (ui://)

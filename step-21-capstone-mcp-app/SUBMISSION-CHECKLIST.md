@@ -150,3 +150,14 @@ until the App is allowlisted.
 6. **Demo video** (≤3 min) + **defence video** (≤10 min), links in NOTES.md.
 7. **Tag** `step-21-done` and **submit** at
    https://forms.gle/u1m8F7UjDJxk3J9M6 before Sun 13 Dec 2026, 11:59 PM PKT.
+
+## Update — 11 Dec 2026 (real-world readiness pass, after the 10 Dec verification above)
+
+The 10 Dec evidence above is that day's state and is left as-is. Since
+then: tools **26 → 31** (audit log, daily briefing, inventory report,
+supplier performance, PO draft submit), tests **74 → 89** (new
+`test/readiness.test.ts`, 13 tests), widgets fixed so the dashboard card
+actually shows data in ChatGPT (see NOTES.md release log). The live
+dashboard figures are unchanged (40 products / 441 units / $89,446.00).
+Deadline moved up by Hamza to **Fri 11 Dec 2026** (was Sun 13 Dec).
+DO NOT SUBMIT — only Hamza says submit.

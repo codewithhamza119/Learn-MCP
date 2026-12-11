@@ -1,7 +1,7 @@
 // Low Stock Alerts widget — every product below its minimum, lowest first,
 // with a suggested reorder quantity (reorder to twice the minimum).
 import { App } from "@modelcontextprotocol/ext-apps";
-import { CSS, esc, money, mountCss } from "./common.js";
+import { CSS, esc, money, mountCss, toolResultStructured } from "./common.js";
 
 mountCss();
 const root = document.getElementById("app")!;
@@ -13,6 +13,17 @@ interface LowItem {
 
 let items: LowItem[] = [];
 let orgName = "";
+let gotData = false;
+
+function applyResult(params: unknown): void {
+  const sc = toolResultStructured<{ items?: LowItem[]; orgName?: string }>(params);
+  if (sc) {
+    items = sc.items ?? [];
+    orgName = sc.orgName ?? "";
+    gotData = true;
+    render();
+  }
+}
 
 function render(): void {
   root.innerHTML = `
@@ -35,18 +46,26 @@ function render(): void {
 }
 
 const app = new App({ name: "stockroom-low-stock", version: "1.0.0" });
-app.ontoolresult = (params) => {
-  const result = (params as unknown as { result?: { structuredContent?: { items?: LowItem[]; orgName?: string } } }).result;
-  const sc = result?.structuredContent;
-  if (sc) {
-    items = sc.items ?? [];
-    orgName = sc.orgName ?? "";
-    render();
-  }
-};
+app.ontoolresult = (params) => applyResult(params);
 // Complete the MCP Apps handshake (ui/initialize). Without connect() the
 // host never learns the widget is ready and ChatGPT times the card out —
 // Claude tolerates a missing handshake, ChatGPT does not. Handlers are
 // registered first so no one-shot notification is missed.
-app.connect().catch((e) => console.warn("[stockroom] widget connect failed:", e));
+//
+// Self-fetch fallback (same reason as the dashboard widget): if the host
+// never delivers `ui/tool-result`, call the read-only `get_low_stock`
+// tool through the App bridge once, shortly after the handshake.
+app.connect()
+  .then(() => {
+    setTimeout(async () => {
+      if (gotData) return;
+      try {
+        const res = await app.callServerTool({ name: "get_low_stock", arguments: {} });
+        applyResult(res);
+      } catch (e) {
+        console.warn("[stockroom] low-stock self-fetch failed:", e);
+      }
+    }, 1000);
+  })
+  .catch((e) => console.warn("[stockroom] widget connect failed:", e));
 render();

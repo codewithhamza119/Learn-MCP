@@ -4,10 +4,10 @@
 
 Stockroom Inventory: an AI-native inventory & purchasing app that runs
 inside Claude and ChatGPT. Staff ask in plain words; the right screen
-appears in the chat. 26 tools, 4 interactive screens, multi-company
+appears in the chat. 31 tools, 4 interactive screens, multi-company
 isolation, purchase orders, low-stock alerts, oversell diagnosis —
-plus dashboard analytics, CSV import/export, stock audit log, barcode
-lookup, reorder suggestions and advanced search.
+plus dashboard analytics, CSV import/export, a full audit trail of who
+changed what, barcode lookup, reorder suggestions and advanced search.
 
 ## Running costs (per month, at hackathon scale)
 

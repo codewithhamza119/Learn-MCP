@@ -26,6 +26,7 @@ import {
   type Env,
 } from "./server.js";
 import { MemoryStore, DEMO_ORG_ID, DEMO_ORG_NAME, type OrgContext, type Store } from "./store.js";
+import { RateLimiter, rateLimitPerMin } from "./rate-limit.js";
 import dashboardHtml from "./widgets/dist/dashboard.html";
 import adjustStockHtml from "./widgets/dist/adjust-stock.html";
 import lowStockHtml from "./widgets/dist/low-stock.html";
@@ -41,6 +42,10 @@ const widgets = {
 // Local-dev database. Neon (DATABASE_URL set) is stateless — the DB holds
 // the state — so only the memory store needs to live at module level.
 const memoryStore = new MemoryStore();
+
+// Per-company rate limiter (isolate memory; see src/rate-limit.ts for the
+// honest limits of this approach and the Durable Object upgrade path).
+const rateLimiter = new RateLimiter();
 
 function orgFromAuth(ctx: { authInfo?: { extra?: Record<string, unknown> } }): OrgContext {
   const extra = ctx.authInfo?.extra ?? {};
@@ -72,6 +77,17 @@ export default {
       return Response.json(
         { error: "Unauthorized. Send Authorization: Bearer <company-api-key>." },
         { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="stockroom"' } },
+      );
+    }
+    // Per-company rate limit (fixed window, 120 req/min default — see
+    // src/rate-limit.ts). Checked after auth so the limit keys on the
+    // verified company, never on an unauthenticated caller.
+    const perMin = rateLimitPerMin(env.STOCKROOM_RATE_LIMIT_PER_MIN);
+    if (!rateLimiter.allow(org.orgId, perMin)) {
+      console.log(JSON.stringify({ ts: new Date().toISOString(), event: "rate_limited", org: org.orgId, perMin }));
+      return Response.json(
+        { error: `Too many requests for ${org.orgId}. Limit is ${perMin} requests per minute — retry after 60 seconds.` },
+        { status: 429, headers: { "Retry-After": "60" } },
       );
     }
     // First boot / first request for an org: create the Neon schema (idempotent

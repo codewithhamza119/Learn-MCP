@@ -1,6 +1,6 @@
 // Worker entry tests — drive the real Worker fetch handler (src/index.ts)
 // over Streamable HTTP with a real MCP client, exactly like Claude/ChatGPT
-// would. Proves /health, the MCP handshake, the 26 tools, and that the
+// would. Proves /health, the MCP handshake, the 31 tools, and that the
 // first-boot ensureOrg wiring in the fetch path does not break the handshake
 // (a database failure there is logged and the request still proceeds; the
 // tool calls surface the database error). Live Neon connectivity is verified
@@ -45,11 +45,11 @@ describe("worker entry", () => {
     expect(res.status).toBe(404);
   });
 
-  it("MCP handshake lists 26 tools in demo mode", async () => {
+  it("MCP handshake lists 31 tools in demo mode", async () => {
     const client = await connect(DEMO_ENV);
     try {
       const { tools } = await client.listTools();
-      expect(tools.length).toBe(26);
+      expect(tools.length).toBe(31);
       for (const n of ["stockroom_greet", "list_products", "get_dashboard"]) {
         expect(tools.some((t) => t.name === n)).toBe(true);
       }

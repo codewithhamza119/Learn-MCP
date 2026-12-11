@@ -74,7 +74,7 @@ describe("worker entry with ?api_key=", () => {
     return (url, init) => worker.fetch(new Request(url, init), env);
   }
 
-  it("MCP handshake lists 26 tools with only the query-param key", async () => {
+  it("MCP handshake lists 31 tools with only the query-param key", async () => {
     const transport = new StreamableHTTPClientTransport(new URL("https://worker/mcp?api_key=test-mgr-key-001"), {
       fetch: workerFetch(KEYS_ENV),
     });
@@ -82,7 +82,7 @@ describe("worker entry with ?api_key=", () => {
     await client.connect(transport);
     try {
       const { tools } = await client.listTools();
-      expect(tools.length).toBe(26);
+      expect(tools.length).toBe(31);
       const dash = await client.callTool({ name: "get_dashboard", arguments: {} });
       expect(dash.isError).not.toBe(true);
       const d = dash.structuredContent as { totalProducts?: number };

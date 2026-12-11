@@ -1,9 +1,30 @@
 # Stockroom Inventory — MCP App
 
-**Panaversity "Pakistan's First FDE Hackathon" — learn-mcp step 21 capstone.**
-An AI-native inventory & purchasing app for Stockroom's customers (small
-distributors and retailers). Their staff run the stockroom by asking Claude
-or ChatGPT — the right screen appears in the chat.
+**Inventory & purchasing for electronics retailers, mobile shops and
+distributors — run from inside Claude or ChatGPT.** Staff ask in plain
+language ("what's low on stock?", "order 10 more Sony XM5s") and the
+right screen appears in the chat: dashboard, low-stock alerts,
+purchase-order card. No separate back-office to open, no spreadsheets.
+
+Built as Stockroom's client-ready product (Panaversity FDE Hackathon,
+learn-mcp step 21 capstone) — with the controls a real distributor
+expects: an audit trail of who changed what, manager/staff roles,
+draft → approve → receive purchase orders, reorder costing, supplier
+performance, inventory reports and per-company rate limits.
+
+## Who uses this
+
+- **Mobile & laptop shops** — one counter, one shelf: barcode scan at the
+  sale, low-stock alerts before the shelf empties, reorder grouped by
+  supplier.
+- **Electronics retailers** — multi-location stock (warehouse, display
+  shelves, secure cabinet), oversold detection when reservations exceed
+  stock, a daily briefing every morning.
+- **Distributors** — purchase orders with draft approval, supplier
+  performance (who delivers, who costs what), inventory valuation and
+  period reports for the monthly review.
+- **Small warehouses** — CSV import/export for the existing catalog,
+  stock moves between locations, an audit log for every change.
 
 - **Remote MCP server** on Cloudflare Workers (stateless, `createMcpHandler`)
 - **MCP Apps UI** (`@modelcontextprotocol/ext-apps`): dashboard, adjust-stock
@@ -13,8 +34,8 @@ or ChatGPT — the right screen appears in the chat.
   `org_id` on every row; in-memory store for local dev/tests
 - **Multi-tenant**: every query scoped to the company from auth — never from
   tool input. Cross-tenant suite in `test/tenant.test.ts`
-- **26 tools** with Zod schemas + annotations, 5 resources, 2 prompts,
-  1 skill playbook, 74 tests, 30-prompt eval set
+- **31 tools** with Zod schemas + annotations, 5 resources, 2 prompts,
+  1 skill playbook, 89 tests, 30-prompt eval set
 - **Live:** staging `https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp` · production `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp` — both on Neon, tech catalog: 40 products / 441 units / $89,446.00
 
 ## Prerequisites
@@ -31,7 +52,7 @@ must run before `npm run dev` on a fresh clone.
 ```bash
 npm install
 npm run build     # bundles widgets + typechecks (required on a fresh clone)
-npm test          # 74 tests: store, tools over real MCP, tenant isolation, extras, evals, Neon batching
+npm test          # 89 tests: store, tools over real MCP, tenant isolation, extras, evals, Neon batching, readiness (audit, PO drafts, reports, rate limit)
 npm run evals     # 30-prompt eval set (tool + screen choice)
 npm run dev       # wrangler dev on http://localhost:8787
 curl http://127.0.0.1:8787/health
@@ -73,7 +94,8 @@ and ChatGPT (Settings → Apps / custom MCP server), and take the
   the goal files folder.)_
 - `chatgpt.png` — low-stock list or dashboard in ChatGPT (production
   `/mcp?api_key=` test key). _(Pending: retake after the re-seed; the
-  dashboard card timed out before the `app.connect()` fix — retest it.)_
+  dashboard card timed out before the `app.connect()` fix, then opened
+  empty before the `ontoolresult` data fix — retest both.)_
 
 ## Tools
 
@@ -81,22 +103,27 @@ and ChatGPT (Settings → Apps / custom MCP server), and take the
 |---|---|---|
 | `stockroom_greet` | Hello + signed-in company and role | — |
 | `get_dashboard` | KPIs + value by category, top products, recent movements | Dashboard |
+| `get_daily_briefing` | Morning briefing: KPIs, low stock + reorder cost, oversold, open POs/orders, recent movements | — |
+| `get_inventory_report` | Period report: valuation, movements in/out/net, top movers, supplier spend | — |
+| `get_audit_log` | Audit trail: who (manager/staff) did what, when; filter by action | — |
 | `list_products` | Products + live stock (search/category/price/stock filters, sort) | Dashboard |
 | `get_product` | One product by SKU or barcode: stock by location, reserved, available | — |
 | `lookup_by_barcode` | Find a product by scanning its barcode | — |
 | `add_product` | New product (+ initial stock, barcode, preferred supplier; manager) | — |
 | `delete_product` | Delete a product + stock rows; open orders reserving it are cancelled; refused on an open PO; two-step confirm (manager) | — |
-| `adjust_stock` | Add/remove stock (never below zero) | Form |
+| `adjust_stock` | Add/remove stock (never below zero); reason code + document reference, recorded in the audit trail | Form |
 | `move_stock` | Move qty between locations | — |
 | `list_locations` / `add_location` | Storage locations (add = manager) | — |
 | `get_low_stock` | Below minimum, lowest first, reorder suggestion + supplier | Alerts |
 | `search_products` | Text search, best match first | — |
-| `get_stock_history` | Stock audit log (every change, reason, time; filter by SKU) | — |
+| `get_stock_history` | Stock movement log (every change, reason, time; filter by SKU) | — |
 | `get_reorder_suggestions` | What to reorder, grouped by supplier, with estimated cost | — |
 | `export_inventory_csv` | Full catalog + live stock as CSV text | — |
 | `import_products_csv` | Bulk import from CSV; dry-run preview first, then confirm (manager) | — |
 | `list_suppliers` / `add_supplier` / `delete_supplier` | Suppliers + terms (add/delete = manager; delete refused while referenced) | — |
-| `create_purchase_order` | PO with a supplier; stock added only on receive (manager) | PO card |
+| `get_supplier_performance` | Per-supplier: POs by status, spend actually received, units supplied, last PO | — |
+| `create_purchase_order` | PO with a supplier — or `draft=true` for approval first; stock added only on receive (manager) | PO card |
+| `submit_purchase_order` | Submit a draft PO (draft → ordered); a draft cannot be received (manager) | — |
 | `list_purchase_orders` | POs, newest first | — |
 | `receive_purchase_order` | Receive PO → stock in (manager; twice refused) | PO card |
 | `cancel_purchase_order` | Cancel a draft/ordered PO; received POs cannot be cancelled (manager) | — |

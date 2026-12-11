@@ -2,7 +2,7 @@
 // Prefills the SKU from the tool input; on submit it calls `adjust_stock`
 // and renders the result (new stock level) inline.
 import { App } from "@modelcontextprotocol/ext-apps";
-import { CSS, esc, mountCss } from "./common.js";
+import { CSS, esc, mountCss, toolResultStructured, toolResultText } from "./common.js";
 
 mountCss();
 const root = document.getElementById("app")!;
@@ -42,12 +42,17 @@ function render(): void {
     busy = true;
     render();
     try {
+      // The form's reason select already holds reason codes (purchase, sale,
+      // damaged, recount, return) — send both the code and the free text so
+      // the audit trail stays filterable by cause.
+      const reasonCode = String(fd.get("reason") ?? "adjustment");
       const res = await app.callServerTool({
         name: "adjust_stock",
         arguments: {
           sku: String(fd.get("sku") ?? "").trim(),
           delta,
-          reason: String(fd.get("reason") ?? "adjustment"),
+          reason: reasonCode,
+          reason_code: reasonCode,
         },
       });
       const text = (res as { content?: { text?: string }[] }).content?.[0]?.text ?? "Done.";
@@ -69,13 +74,19 @@ app.ontoolinput = (params) => {
   render();
 };
 app.ontoolresult = (params) => {
-  const result = (params as unknown as { result?: { structuredContent?: { sku?: string; totalStock?: number }; content?: { text?: string }[] } }).result;
-  if (result?.structuredContent?.sku) {
-    message = `Updated ${result.structuredContent.sku}: now ${result.structuredContent.totalStock} in stock.`;
+  // Per the MCP Apps spec the notification params ARE the CallToolResult
+  // (see common.ts toolResultStructured) — the old code read
+  // `params.result`, which never exists, so the confirmation never showed.
+  const sc = toolResultStructured<{ sku?: string; totalStock?: number }>(params);
+  if (sc?.sku) {
+    message = `Updated ${sc.sku}: now ${sc.totalStock} in stock.`;
     isError = false;
-  } else if (result?.content?.[0]?.text) {
-    message = result.content[0].text;
-    isError = false;
+  } else {
+    const text = toolResultText(params);
+    if (text) {
+      message = text;
+      isError = false;
+    }
   }
   render();
 };

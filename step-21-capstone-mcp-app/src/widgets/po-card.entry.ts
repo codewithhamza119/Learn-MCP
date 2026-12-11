@@ -2,7 +2,7 @@
 // totals and status. The Receive button calls `receive_purchase_order`
 // (managers only) and re-renders with the new status.
 import { App } from "@modelcontextprotocol/ext-apps";
-import { CSS, esc, money, mountCss } from "./common.js";
+import { CSS, esc, money, mountCss, toolResultStructured } from "./common.js";
 
 mountCss();
 const root = document.getElementById("app")!;
@@ -46,9 +46,12 @@ function render(): void {
 
 const app = new App({ name: "stockroom-po-card", version: "1.0.0" });
 app.ontoolresult = (params) => {
-  const result = (params as unknown as { result?: { structuredContent?: typeof po } }).result;
-  if (result?.structuredContent) {
-    po = { ...po, ...result.structuredContent };
+  // Per the MCP Apps spec the notification params ARE the CallToolResult
+  // (see common.ts toolResultStructured) — the old code read
+  // `params.result`, which never exists, so the PO card stayed empty.
+  const sc = toolResultStructured<typeof po>(params);
+  if (sc) {
+    po = { ...po, ...sc };
     render();
   }
 };

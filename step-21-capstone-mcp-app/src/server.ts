@@ -26,6 +26,7 @@ export interface Env {
   DATABASE_URL?: string;
   STOCKROOM_API_KEYS?: string; // JSON: { "<api-key>": "<orgId>" }
   STOCKROOM_DEMO?: string; // "true" allows the demo org without a key (local dev)
+  STOCKROOM_RATE_LIMIT_PER_MIN?: string; // per-company req/min, default 120
 }
 
 export type WidgetMap = Record<string, string>;
@@ -172,6 +173,21 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
   const needManager = () => {
     if (org.role !== "manager") {
       throw new StockroomError("Only a manager can do this. Ask a manager in your company to approve it.", "forbidden");
+    }
+  };
+
+  // Audit trail (11 Dec 2026): every mutation records WHO (the key's role)
+  // did WHAT, WHEN — the audit log real inventory systems keep. It is
+  // AWAITED inside the handler: a fire-and-forget audit write after the
+  // response is unreliable on Workers (the isolate can be suspended
+  // before the Neon round-trip lands — verified live 11 Dec: 0 events
+  // recorded until the write was awaited). A failed audit write still
+  // never fails the mutation it describes — it is caught and logged.
+  const audit = async (action: string, entityType: string, entityId: string, summary: string): Promise<void> => {
+    try {
+      await store.recordAudit(org.orgId, { action, actorRole: org.role, entityType, entityId, summary });
+    } catch (e) {
+      console.log(JSON.stringify({ ts: new Date().toISOString(), event: "audit_failed", org: org.orgId, action, error: e instanceof Error ? e.message : "unknown" }));
     }
   };
 
@@ -332,6 +348,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
           initialStock: args.initial_stock ?? 0,
           barcode: args.barcode, supplierId: args.supplier_id ?? null,
         });
+        await audit("product.added", "product", p.sku, `Added ${p.sku} — ${p.name} (${p.category}) at $${p.price.toFixed(2)}, ${p.totalStock} in stock`);
         return {
           content: [{ type: "text" as const, text: `Added ${p.sku} — ${p.name} (${p.category}) at $${p.price.toFixed(2)}, min ${p.minQuantity}, ${p.totalStock} in stock.${p.barcode ? ` Barcode: ${p.barcode}.` : ""}` }],
           structuredContent: { sku: p.sku, barcode: p.barcode ?? null, name: p.name, category: p.category, price: p.price, minQuantity: p.minQuantity, totalStock: p.totalStock, supplierId: p.supplierId ?? null },
@@ -362,6 +379,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
           throw new StockroomError(`Delete not confirmed — call delete_product again with confirm=true to permanently delete ${p.sku} (${p.name}, ${p.totalStock} in stock, ${p.reserved} reserved). This cannot be undone.`, "validation");
         }
         const r = await store.deleteProduct(org.orgId, args.sku);
+        await audit("product.deleted", "product", r.sku, `Deleted ${r.sku}${r.cancelledOrders > 0 ? `; cancelled ${r.cancelledOrders} open order(s)` : ""}`);
         return {
           content: [{ type: "text" as const, text: `Deleted ${r.sku} and its stock rows.` + (r.cancelledOrders > 0 ? ` Cancelled ${r.cancelledOrders} open order(s) reserving it; their reservations are released.` : "") }],
           structuredContent: { sku: r.sku, cancelledOrders: r.cancelledOrders },
@@ -377,22 +395,31 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     "adjust_stock",
     {
       title: "Adjust Stock",
-      description: "Add or remove stock for a product (purchase, sale, damage, recount). Negative stock is refused.",
+      description: "Add or remove stock for a product (purchase, sale, damage, recount). Negative stock is refused. Give a reason code so the audit trail can be filtered by cause, and a document reference (PO, order or invoice number) when one exists.",
       inputSchema: {
         sku: z.string().trim().min(1).max(64).describe("Product SKU"),
         delta: z.number().int().min(-1_000_000).max(1_000_000).describe("Change in units: positive to add, negative to remove (cannot go below zero)"),
-        reason: z.string().trim().min(1).max(120).describe("Why the stock is changing, e.g. 'sale', 'purchase', 'damaged', 'recount'"),
+        reason: z.string().trim().min(1).max(120).describe("Why the stock is changing, e.g. 'sold 2 at the counter'"),
+        reason_code: z.enum(["sale", "purchase", "damaged", "returned", "recount", "shrinkage", "transfer", "adjustment", "other"]).optional().describe("Machine-readable cause: sale, purchase, damaged, returned, recount, shrinkage, transfer, adjustment, other"),
+        reference: z.string().trim().max(64).optional().describe("Document reference, e.g. a purchase-order id, customer order id or invoice number"),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: "ui://stockroom/adjust-stock.html" } },
     },
     async (args) => {
       try {
-        const p = await store.adjustStock(org.orgId, args.sku, args.delta, args.reason);
+        // Stored reason carries the code + reference so stock history and
+        // the audit trail stay filterable: "[sale] sold 2 (ref: ord_123)".
+        // Plain free-text reasons from older clients still work unchanged.
+        const storedReason = args.reason_code
+          ? `[${args.reason_code}] ${args.reason}${args.reference ? ` (ref: ${args.reference})` : ""}`
+          : args.reason;
+        const p = await store.adjustStock(org.orgId, args.sku, args.delta, storedReason);
+        await audit("stock.adjusted", "stock", p.sku, `Adjusted ${p.sku} by ${args.delta > 0 ? "+" : ""}${args.delta} (${storedReason}); now ${p.totalStock} in stock`);
         const verb = args.delta > 0 ? "Added" : "Removed";
         return {
-          content: [{ type: "text" as const, text: `${verb} ${Math.abs(args.delta)} unit(s) of ${p.sku} — ${p.name} (${args.reason}). New stock: ${p.totalStock} (${p.available} available).` }],
-          structuredContent: { sku: p.sku, name: p.name, delta: args.delta, reason: args.reason, totalStock: p.totalStock, available: p.available, isLow: p.isLow },
+          content: [{ type: "text" as const, text: `${verb} ${Math.abs(args.delta)} unit(s) of ${p.sku} — ${p.name} (${storedReason}). New stock: ${p.totalStock} (${p.available} available).` }],
+          structuredContent: { sku: p.sku, name: p.name, delta: args.delta, reason: storedReason, reasonCode: args.reason_code ?? null, reference: args.reference ?? null, totalStock: p.totalStock, available: p.available, isLow: p.isLow },
         };
       } catch (e) {
         return errText(e);
@@ -435,6 +462,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       try {
         needManager();
         const loc = await store.addLocation(org.orgId, args.name);
+        await audit("location.added", "location", loc.name, `Added location ${loc.name}`);
         return {
           content: [{ type: "text" as const, text: `Added location ${loc.name}.` }],
           structuredContent: { id: loc.id, name: loc.name },
@@ -466,6 +494,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
         if (!from) throw new StockroomError(`Unknown location "${args.from_location}".`, "not_found");
         if (!to) throw new StockroomError(`Unknown location "${args.to_location}".`, "not_found");
         const p = await store.moveStock(org.orgId, args.sku, from.id, to.id, args.qty);
+        await audit("stock.moved", "stock", p.sku, `Moved ${args.qty} of ${p.sku} from ${from.name} to ${to.name}`);
         return {
           content: [{ type: "text" as const, text: `Moved ${args.qty} unit(s) of ${p.sku} — ${p.name} from ${from.name} to ${to.name}. Total stock unchanged: ${p.totalStock}.` }],
           structuredContent: { sku: p.sku, name: p.name, from: from.name, to: to.name, qty: args.qty, totalStock: p.totalStock },
@@ -552,6 +581,113 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
         return {
           content: [{ type: "text" as const, text }],
           structuredContent: { sku: args.sku ?? null, movements: moves.map((m) => ({ id: m.id, sku: m.sku, delta: m.delta, reason: m.reason, createdAt: m.createdAt })) },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_audit_log",
+    {
+      title: "Audit Log",
+      description: "Show the audit trail: who (manager or staff) did what, when — every product, stock, supplier, purchase-order and customer-order change, newest first. Filter by action, e.g. 'stock.adjusted', to answer 'who changed this?'",
+      inputSchema: {
+        action: z.string().trim().max(64).optional().describe("Filter by dotted action, e.g. 'stock.adjusted', 'po.received', 'product.added'"),
+        limit: z.number().int().min(1).max(100).optional().describe("Max entries (default 20)"),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        const events = await store.listAuditEvents(org.orgId, { action: args.action, limit: args.limit ?? 20 });
+        const text = events.length === 0
+          ? `No audit events recorded${args.action ? ` for action ${args.action}` : ""}.`
+          : `Audit log for ${org.orgName} (newest first):\n` + events.map((e) => `${e.createdAt.slice(0, 19).replace("T", " ")} · ${e.actorRole} · ${e.action} · ${e.summary}`).join("\n");
+        return {
+          content: [{ type: "text" as const, text }],
+          structuredContent: { events: events.map((e) => ({ id: e.id, action: e.action, actorRole: e.actorRole, entityType: e.entityType, entityId: e.entityId, summary: e.summary, createdAt: e.createdAt })) },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_daily_briefing",
+    {
+      title: "Daily Briefing",
+      description: "The morning briefing for a shop owner: dashboard KPIs, low-stock items with their reorder cost, oversold products, open purchase orders and open customer orders, plus recent stock movements — everything that needs attention today, in one call.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async () => {
+      try {
+        const d = await store.getDashboard(org.orgId);
+        const low = await store.getLowStock(org.orgId);
+        const pos = await store.listPurchaseOrders(org.orgId);
+        const moves = await store.listMovements(org.orgId, undefined, 5);
+        const { products } = await store.listProducts(org.orgId, { limit: 1000 });
+        const sups = await store.listSuppliers(org.orgId);
+        const supName = (id: string | null | undefined) => sups.find((s) => s.id === id)?.name ?? "Unassigned";
+        const openPos = pos.filter((po) => po.status === "ordered" || po.status === "draft");
+        const onOrder = new Set(pos.filter((po) => po.status === "ordered").flatMap((po) => po.items.map((i) => i.sku)));
+        const toReorder = low.filter((p) => !onOrder.has(p.sku));
+        const reorderCost = Math.round(toReorder.reduce((n, p) => n + Math.max(p.minQuantity * 2 - p.totalStock, 1) * p.price, 0) * 100) / 100;
+        const oversold = products.filter((p) => p.isOversold);
+        const text =
+          `Daily briefing for ${org.orgName}: ${d.totalProducts} products, ${d.totalUnits} units worth $${d.totalStockValue.toFixed(2)}.\n` +
+          `Low stock: ${low.length} item(s)${toReorder.length ? ` — ${toReorder.length} still need ordering, about $${reorderCost.toFixed(2)} to top up` : " — all already on order"}. ${d.outOfStockCount} out of stock.\n` +
+          `Oversold: ${oversold.length ? oversold.map((p) => `${p.sku} (available ${p.available})`).join(", ") : "none"}.\n` +
+          `Open purchase orders: ${openPos.length}${openPos.length ? ` — ${openPos.map((po) => `${po.id} (${po.supplierName}, ${po.status})`).join("; ")}` : ""}. Open customer orders: ${d.openOrders}.\n` +
+          (moves.length ? `Recent: ${moves.map((m) => `${m.sku} ${m.delta > 0 ? "+" : ""}${m.delta} (${m.reason})`).join("; ")}.` : "No recent stock movements.");
+        return {
+          content: [{ type: "text" as const, text }],
+          structuredContent: {
+            orgName: org.orgName,
+            totalProducts: d.totalProducts, totalUnits: d.totalUnits, totalStockValue: d.totalStockValue,
+            lowStockCount: d.lowStockCount, outOfStockCount: d.outOfStockCount, oversoldCount: d.oversoldCount,
+            openOrders: d.openOrders, openPurchaseOrders: d.openPurchaseOrders,
+            lowStock: low.map((p) => ({ sku: p.sku, name: p.name, totalStock: p.totalStock, minQuantity: p.minQuantity, suggestedReorder: Math.max(p.minQuantity * 2 - p.totalStock, 1), supplierName: supName(p.supplierId), alreadyOnOrder: onOrder.has(p.sku) })),
+            reorderCost,
+            oversold: oversold.map((p) => ({ sku: p.sku, name: p.name, totalStock: p.totalStock, reserved: p.reserved, available: p.available })),
+            openPurchaseOrdersList: openPos.map((po) => ({ id: po.id, supplierName: po.supplierName, status: po.status, total: po.items.reduce((n, i) => n + i.qty * i.unitPrice, 0) })),
+            recentMovements: moves.map((m) => ({ sku: m.sku, delta: m.delta, reason: m.reason, createdAt: m.createdAt })),
+          },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_inventory_report",
+    {
+      title: "Inventory Report",
+      description: "A period inventory report: current valuation and value by category, stock movements in the last N days (units in, units out, net), top movers, and lifetime supplier spend from received purchase orders. Use it for the weekly or monthly stock review.",
+      inputSchema: {
+        period_days: z.number().int().min(1).max(365).optional().describe("Days to look back for movements (default 30)"),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        const periodDays = args.period_days ?? 30;
+        const r = await store.getInventoryReport(org.orgId, periodDays);
+        const top = r.valueByCategory[0];
+        const mover = r.topMovers[0];
+        const spend = r.supplierSpend[0];
+        const text =
+          `Inventory report for ${org.orgName} (last ${periodDays} days): ${r.totalProducts} products, ${r.totalUnits} units worth $${r.totalStockValue.toFixed(2)}${top ? ` — biggest category ${top.category} ($${top.value.toFixed(2)})` : ""}.\n` +
+          `Movements: +${r.movementSummary.inboundUnits} in, -${r.movementSummary.outboundUnits} out, net ${r.movementSummary.netUnits > 0 ? "+" : ""}${r.movementSummary.netUnits} across ${r.movementSummary.count} entries.` +
+          (mover ? ` Top mover: ${mover.sku} (${mover.unitsMoved} units).` : "") +
+          (spend ? ` Top supplier spend (lifetime, received POs): ${spend.supplierName} $${spend.totalSpend.toFixed(2)} across ${spend.poCount} order(s).` : " No supplier spend yet — nothing received.");
+        return {
+          content: [{ type: "text" as const, text }],
+          structuredContent: { orgName: org.orgName, ...r },
         };
       } catch (e) {
         return errText(e);
@@ -677,6 +813,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
           }
         }
         const mode = dryRun || !confirmed ? "PREVIEW — nothing was written" : "APPLIED";
+        if (mode === "APPLIED") await audit("catalog.imported", "catalog", "csv", `CSV import applied: ${created} created, ${updated} updated, ${failed} failed`);
         const text = `CSV import ${mode}: ${rows.length} row(s) — ${created} ${dryRun || !confirmed ? "would create" : "created"}, ${updated} ${dryRun || !confirmed ? "would update" : "updated"}, ${failed} failed.\n` +
           results.map((r) => `Row ${r.row} · ${r.sku} · ${r.action}${r.note ? ` · ${r.note}` : ""}`).join("\n") +
           (dryRun || !confirmed ? "\nTo apply, call again with dry_run=false and confirm=true." : "");
@@ -731,6 +868,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       try {
         needManager();
         const s = await store.addSupplier(org.orgId, { name: args.name, contact: args.contact, terms: args.terms });
+        await audit("supplier.added", "supplier", s.id, `Added supplier ${s.name}`);
         return {
           content: [{ type: "text" as const, text: `Added supplier ${s.name} (${s.id}). Terms: ${s.terms}` }],
           structuredContent: { id: s.id, name: s.name, contact: s.contact, terms: s.terms },
@@ -762,9 +900,34 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
           throw new StockroomError(`Delete not confirmed — call delete_supplier again with confirm=true to permanently delete ${sup.name}. This cannot be undone.`, "validation");
         }
         const r = await store.deleteSupplier(org.orgId, args.supplier_id);
+        await audit("supplier.deleted", "supplier", r.id, `Deleted supplier ${r.name}`);
         return {
           content: [{ type: "text" as const, text: `Deleted supplier ${r.name}.` }],
           structuredContent: { id: r.id, name: r.name },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_supplier_performance",
+    {
+      title: "Supplier Performance",
+      description: "Per-supplier performance: purchase orders by status, money actually spent (received orders only — ordered-but-not-received is not spend), units supplied, products linked as preferred supplier, and the last order date. Use it to decide who to reorder from — and who to chase.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async () => {
+      try {
+        const perf = await store.getSupplierPerformance(org.orgId);
+        const text = perf.length === 0
+          ? "No suppliers yet."
+          : `Supplier performance for ${org.orgName}:\n` + perf.map((s) => `${s.supplierName}: ${s.totalPOs} PO(s) — ${s.receivedPOs} received, ${s.orderedPOs} ordered, ${s.draftPOs} draft, ${s.cancelledPOs} cancelled · spent $${s.receivedSpend.toFixed(2)} · ${s.itemsSupplied} unit(s) supplied · ${s.productsLinked} product(s) linked${s.lastPoAt ? ` · last PO ${s.lastPoAt.slice(0, 10)}` : ""}`).join("\n");
+        return {
+          content: [{ type: "text" as const, text }],
+          structuredContent: { suppliers: perf },
         };
       } catch (e) {
         return errText(e);
@@ -778,7 +941,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     "create_purchase_order",
     {
       title: "Create Purchase Order",
-      description: "Create a purchase order with a supplier for one or more products. Stock is added only when the order is received.",
+      description: "Create a purchase order with a supplier for one or more products. Stock is added only when the order is received. Create it as a draft (draft=true) when it still needs approval — a draft cannot be received until a manager submits it.",
       inputSchema: {
         supplier_id: z.string().trim().min(1).max(64).describe("Supplier id from list_suppliers"),
         items: z.array(z.object({
@@ -786,6 +949,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
           qty: z.number().int().min(1).max(100_000).describe("Quantity to order"),
           unit_price: z.number().min(0).max(1_000_000).describe("Agreed unit price in USD"),
         })).min(1).max(100).describe("Items to order"),
+        draft: z.boolean().optional().describe("Create as a draft for approval instead of placing the order (default false)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: "ui://stockroom/po-card.html" } },
@@ -793,11 +957,35 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     async (args) => {
       try {
         needManager();
-        const po = await store.createPurchaseOrder(org.orgId, args.supplier_id, args.items.map((i) => ({ sku: i.sku, qty: i.qty, unitPrice: i.unit_price })));
+        const po = await store.createPurchaseOrder(org.orgId, args.supplier_id, args.items.map((i) => ({ sku: i.sku, qty: i.qty, unitPrice: i.unit_price })), { draft: args.draft ?? false });
+        await audit("po.created", "purchase_order", po.id, `Created purchase order ${po.id} with ${po.supplierName} (${po.status}, ${po.items.length} item(s))`);
         const total = po.items.reduce((n, i) => n + i.qty * i.unitPrice, 0);
         return {
-          content: [{ type: "text" as const, text: `Created purchase order ${po.id} with ${po.supplierName} — ${po.items.length} item(s), total $${total.toFixed(2)}. Status: ${po.status}. Stock will be added when it is received.` }],
+          content: [{ type: "text" as const, text: `Created purchase order ${po.id} with ${po.supplierName} — ${po.items.length} item(s), total $${total.toFixed(2)}. Status: ${po.status}.${po.status === "draft" ? " Submit it with submit_purchase_order when approved — it cannot be received while it is a draft." : " Stock will be added when it is received."}` }],
           structuredContent: { id: po.id, supplierName: po.supplierName, status: po.status, total, items: po.items },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "submit_purchase_order",
+    {
+      title: "Submit Purchase Order",
+      description: "Submit a draft purchase order for fulfilment (draft -> ordered). Only drafts can be submitted. A draft cannot be received until it is submitted — receiving is the step that adds stock, so approval comes first. Managers only.",
+      inputSchema: { po_id: z.string().trim().min(1).max(64).describe("Purchase order id") },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        needManager();
+        const po = await store.submitPurchaseOrder(org.orgId, args.po_id);
+        await audit("po.submitted", "purchase_order", po.id, `Submitted draft purchase order ${po.id} (${po.supplierName}) — now ordered`);
+        return {
+          content: [{ type: "text" as const, text: `Submitted purchase order ${po.id} from ${po.supplierName}. Status: ordered — it can now be received.` }],
+          structuredContent: { id: po.id, supplierName: po.supplierName, status: po.status, items: po.items },
         };
       } catch (e) {
         return errText(e);
@@ -844,6 +1032,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       try {
         needManager();
         const po = await store.receivePurchaseOrder(org.orgId, args.po_id);
+        await audit("po.received", "purchase_order", po.id, `Received purchase order ${po.id} from ${po.supplierName}; ${po.items.map((i) => `${i.sku} ×${i.qty}`).join(", ")} added to stock`);
         return {
           content: [{ type: "text" as const, text: `Received purchase order ${po.id} from ${po.supplierName}. ${po.items.map((i) => `${i.sku} ×${i.qty}`).join(", ")} added to stock.` }],
           structuredContent: { id: po.id, supplierName: po.supplierName, status: po.status, items: po.items },
@@ -866,6 +1055,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       try {
         needManager();
         const po = await store.cancelPurchaseOrder(org.orgId, args.po_id);
+        await audit("po.cancelled", "purchase_order", po.id, `Cancelled purchase order ${po.id} from ${po.supplierName}; no stock changed`);
         return {
           content: [{ type: "text" as const, text: `Cancelled purchase order ${po.id} from ${po.supplierName}. Nothing was received; no stock changed.` }],
           structuredContent: { id: po.id, supplierName: po.supplierName, status: po.status, items: po.items },
@@ -891,6 +1081,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     async (args) => {
       try {
         const o = await store.createOrder(org.orgId, args.sku, args.qty);
+        await audit("order.created", "order", o.id, `Created order ${o.id} for ${args.sku} ×${args.qty} (stock reserved)`);
         const p = await store.getProduct(org.orgId, args.sku);
         const warn = p && p.isOversold ? ` Warning: ${p.sku} is now OVERSOLD (available ${p.available}). Do not auto-release — check whether the order is genuine or stale.` : "";
         return {
@@ -914,6 +1105,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     async (args) => {
       try {
         const o = await store.cancelOrder(org.orgId, args.order_id);
+        await audit("order.cancelled", "order", o.id, `Cancelled order ${o.id} (${o.sku} ×${o.qty}); reservation released`);
         return {
           content: [{ type: "text" as const, text: `Cancelled order ${o.id} (${o.sku} ×${o.qty}). Its stock reservation is released.` }],
           structuredContent: { id: o.id, sku: o.sku, qty: o.qty, status: o.status },
