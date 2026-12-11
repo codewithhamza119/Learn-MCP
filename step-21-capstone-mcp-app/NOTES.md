@@ -298,3 +298,33 @@ tenant isolation is tested on every release here).
 - Seed: 8 products / 254 units / $1,619.20 via CSV import + `add_product`. Found + fixed a real bug: fresh Neon orgs never created locations, so stock was silently dropped — `NeonStore.ensureOrg` now bootstraps 4 default locations (Main Warehouse, Shelf A1, Shelf A2, Cold Room), covered by `test/neon-bootstrap.test.ts`.
 - Production `learn-mcp-step-21` deployed 11 Dec 2026 (version 3, `STOCKROOM_DEMO=false`); `DATABASE_URL` set via dashboard (the script-set value stored the literal surrogate — dashboard paste is the only working route). Remote live checks 30/30 pass against production (`scripts/live-check-remote.mjs`): dashboard 8/254/$1,619.20, barcode, reorder $858.40, CSV, adjust/history, overdraw refused, staff rules.
 - Full suite: 42/42 tests pass, evals 2/2, `tsc --noEmit` clean.
+
+## Release log — 11 Dec 2026: `?api_key=` test auth for ChatGPT (production)
+
+- ChatGPT's custom MCP form has no Bearer/API-key field (OAuth or no auth
+  only — verified against OpenAI docs and the live form), so the server now
+  also accepts the same API key as `?api_key=` on the `/mcp` URL.
+  `extractApiKey()` in `src/server.ts` reads the Bearer header first, else
+  exactly `api_key` (no other parameter name). Lookup is constant-time
+  over every configured key in `STOCKROOM_API_KEYS`; the key is never
+  logged. Bearer behaviour is unchanged, and the header wins when both are
+  sent. `src/index.ts` uses the same extractor for the MCP `authInfo`
+  token. Staging untouched (demo mode, no keys).
+- A dedicated ChatGPT test key was issued for `org_acme` (manager) and
+  saved only in `~/workspace/panaversity-hackathon/hidden-secrets/stockroom-api-keys.json`
+  (`chatgpt_test_key` field + entry in the `STOCKROOM_API_KEYS` map, set on
+  production via `cf_set_secret_prod.py`). No key value is written anywhere
+  in the repo. REVOKE this key after the ChatGPT test.
+- To connect in ChatGPT: chatgpt.com/plugins → Add → "Add custom MCP
+  server" → URL `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp?api_key=<key from the hidden-secrets file>`
+  → Authentication: No authentication. (The key travels in the URL, so it
+  is test-only: use the dedicated key, never the manager key.)
+- Tests: new `test/auth-query-param.test.ts` (10 tests: manager/staff via
+  query, wrong key 401, no key 401, Bearer still works, header wins, other
+  param names refused, handshake over the real entry). Full suite 52/52
+  pass, `tsc --noEmit` clean, `scripts/check-architecture.sh` clean.
+- Pushed to the fork (commit `11d6fab5`, main) and deployed to production
+  (version `487c27ff`, 100%). Live verified against production: /health OK,
+  no key 401, wrong query key 401, query-param key lists 21 tools and
+  dashboard 8 products / 254 units / $1,619.20 as org_acme manager, old
+  Bearer manager key still lists 21 tools + dashboard.
