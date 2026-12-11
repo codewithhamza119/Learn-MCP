@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local dev. NEVER commit .dev.vars.
+# DATABASE_URL: pooled Neon connection string, e.g.
+# DATABASE_URL=<redacted>
+# Leave empty to use the in-memory demo store.
+DATABASE_URL=
+# STOCKROOM_API_KEYS: JSON map of API key -> org, with an optional role.
+#   {"demo-key-acme":"org_acme"}                         -> manager key
+#   {"staff-key-acme":{"org":"org_acme","role":"staff"}} -> staff key
+# Leave empty for demo mode (STOCKROOM_DEMO=true in wrangler.jsonc).
+STOCKROOM_API_KEYS=
