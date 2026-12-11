@@ -583,13 +583,24 @@ export class MemoryStore implements Store {
 // Schema: db/migrations/001_init.sql. Not exercised in tests (no live DB here);
 // verify live with `npm run dev` + DATABASE_URL set, see README.
 // ---------------------------------------------------------------------------
+// First-boot DDL + org rows are cached per isolate, keyed by database URL:
+// the Worker builds a fresh NeonStore per request, so an instance flag would
+// re-run the DDL on every request. A failed run is dropped from the cache so
+// the next request retries. (Keys live in isolate memory only, never logged.)
+const schemaReadyByUrl = new Map<string, Promise<void>>();
+const ensuredOrgs = new Set<string>();
+
+export type SqlClient = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>;
 export class NeonStore implements Store {
-  private sql: ((strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>) | null = null;
-  private schemaReady = false;
+  private sql: SqlClient | null = null;
 
-  constructor(private databaseUrl: string) {}
+  // sqlClient is an optional seam for tests (no live DB here): when given,
+  // the serverless driver is never loaded. Production always omits it.
+  constructor(private databaseUrl: string, sqlClient?: SqlClient) {
+    if (sqlClient) this.sql = sqlClient;
+  }
 
-  private client() {
+  private client(): SqlClient {
     if (!this.sql) {
       // Lazy import keeps `wrangler dev` working without the driver loaded early.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -600,29 +611,65 @@ export class NeonStore implements Store {
   }
 
   async ensureSchema(): Promise<void> {
-    if (this.schemaReady) return;
-    const sql = this.client();
-    // Idempotent DDL (mirrors db/migrations/001_init.sql).
-    await sql`CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT now())`;
-    await sql`CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'General', description TEXT NOT NULL DEFAULT '', price NUMERIC(12,2) NOT NULL DEFAULT 0, min_quantity INT NOT NULL DEFAULT 0, unit TEXT NOT NULL DEFAULT 'unit', created_at TIMESTAMPTZ DEFAULT now(), UNIQUE(org_id, sku))`;
-    await sql`CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), name TEXT NOT NULL, parent_id TEXT, UNIQUE(org_id, name))`;
-    await sql`CREATE TABLE IF NOT EXISTS stock (product_id TEXT NOT NULL REFERENCES products(id), location_id TEXT NOT NULL REFERENCES locations(id), quantity INT NOT NULL DEFAULT 0, PRIMARY KEY(product_id, location_id))`;
-    await sql`CREATE TABLE IF NOT EXISTS suppliers (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', terms TEXT NOT NULL DEFAULT '')`;
-    await sql`CREATE TABLE IF NOT EXISTS purchase_orders (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), supplier_id TEXT NOT NULL REFERENCES suppliers(id), status TEXT NOT NULL DEFAULT 'ordered', created_at TIMESTAMPTZ DEFAULT now())`;
-    await sql`CREATE TABLE IF NOT EXISTS po_items (po_id TEXT NOT NULL REFERENCES purchase_orders(id), product_id TEXT NOT NULL REFERENCES products(id), qty INT NOT NULL, unit_price NUMERIC(12,2) NOT NULL, PRIMARY KEY(po_id, product_id))`;
-    await sql`CREATE TABLE IF NOT EXISTS stock_movements (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, delta INT NOT NULL, reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ DEFAULT now())`;
-    await sql`CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, qty INT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TIMESTAMPTZ DEFAULT now())`;
-    // Migration 002 (db/migrations/002_barcodes_suppliers.sql): barcode + preferred supplier on products.
-    await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT`;
-    await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS supplier_id TEXT REFERENCES suppliers(id)`;
-    await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_products_org_barcode ON products(org_id, barcode) WHERE barcode IS NOT NULL`;
-    this.schemaReady = true;
+    const cached = schemaReadyByUrl.get(this.databaseUrl);
+    if (cached) {
+      await cached;
+      return;
+    }
+    const run = (async () => {
+      const sql = this.client();
+      // Idempotent DDL (mirrors db/migrations/001_init.sql + 002_barcodes_suppliers.sql).
+      await sql`CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT now())`;
+      await sql`CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'General', description TEXT NOT NULL DEFAULT '', price NUMERIC(12,2) NOT NULL DEFAULT 0, min_quantity INT NOT NULL DEFAULT 0, unit TEXT NOT NULL DEFAULT 'unit', created_at TIMESTAMPTZ DEFAULT now(), UNIQUE(org_id, sku))`;
+      await sql`CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), name TEXT NOT NULL, parent_id TEXT, UNIQUE(org_id, name))`;
+      await sql`CREATE TABLE IF NOT EXISTS stock (product_id TEXT NOT NULL REFERENCES products(id), location_id TEXT NOT NULL REFERENCES locations(id), quantity INT NOT NULL DEFAULT 0, PRIMARY KEY(product_id, location_id))`;
+      await sql`CREATE TABLE IF NOT EXISTS suppliers (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', terms TEXT NOT NULL DEFAULT '')`;
+      await sql`CREATE TABLE IF NOT EXISTS purchase_orders (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), supplier_id TEXT NOT NULL REFERENCES suppliers(id), status TEXT NOT NULL DEFAULT 'ordered', created_at TIMESTAMPTZ DEFAULT now())`;
+      await sql`CREATE TABLE IF NOT EXISTS po_items (po_id TEXT NOT NULL REFERENCES purchase_orders(id), product_id TEXT NOT NULL REFERENCES products(id), qty INT NOT NULL, unit_price NUMERIC(12,2) NOT NULL, PRIMARY KEY(po_id, product_id))`;
+      await sql`CREATE TABLE IF NOT EXISTS stock_movements (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, delta INT NOT NULL, reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ DEFAULT now())`;
+      await sql`CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id), sku TEXT NOT NULL, qty INT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TIMESTAMPTZ DEFAULT now())`;
+      // Migration 002 (db/migrations/002_barcodes_suppliers.sql): barcode + preferred supplier on products.
+      await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT`;
+      await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS supplier_id TEXT REFERENCES suppliers(id)`;
+      await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_products_org_barcode ON products(org_id, barcode) WHERE barcode IS NOT NULL`;
+      // Lookup indexes from 001 + 002 (no-op if they already exist).
+      await sql`CREATE INDEX IF NOT EXISTS idx_products_org ON products(org_id)`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_stock_product ON stock(product_id)`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_movements_org_sku ON stock_movements(org_id, sku)`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_orders_org_status ON orders(org_id, status)`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_products_supplier ON products(supplier_id)`;
+    })();
+    schemaReadyByUrl.set(this.databaseUrl, run);
+    try {
+      await run;
+    } catch (e) {
+      schemaReadyByUrl.delete(this.databaseUrl);
+      throw e;
+    }
   }
 
   async ensureOrg(org: OrgContext): Promise<void> {
     await this.ensureSchema();
+    const key = `${this.databaseUrl}\0${org.orgId}`;
+    if (ensuredOrgs.has(key)) return;
     const sql = this.client();
     await sql`INSERT INTO organizations (id, name) VALUES (${org.orgId}, ${org.orgName}) ON CONFLICT (id) DO NOTHING`;
+    // Fresh Neon orgs have no locations, and every stock write needs one:
+    // addProduct/upsertProduct silently drop initial stock with no location,
+    // adjustStock throws "No location holds stock", receive PO throws
+    // "No location exists". Bootstrap the same default locations the
+    // MemoryStore seeds, idempotently (guard + ON CONFLICT), org-scoped ids
+    // so two orgs never collide on the locations primary key.
+    const existing = await sql`SELECT id FROM locations WHERE org_id = ${org.orgId} LIMIT 1`;
+    if (existing.length === 0) {
+      for (const name of SEED_LOCATIONS) {
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+        const id = `loc_${org.orgId}_${slug}`;
+        const parentId = name === "Main Warehouse" ? null : `loc_${org.orgId}_main_warehouse`;
+        await sql`INSERT INTO locations (id, org_id, name, parent_id) VALUES (${id}, ${org.orgId}, ${name}, ${parentId}) ON CONFLICT (org_id, name) DO NOTHING`;
+      }
+    }
+    ensuredOrgs.add(key);
   }
 
   private rowToProduct(r: Record<string, unknown>): Product {

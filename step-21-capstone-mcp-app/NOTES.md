@@ -1,6 +1,7 @@
 # NOTES.md — Stockroom Inventory (learn-mcp step 21 capstone)
 
-**Live MCP URL:** _(fill in after deploy — `https://learn-mcp-step-21.<subdomain>.workers.dev/mcp`)_
+**Live MCP URL (staging):** `https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp` — deployed 10 Dec 2026 via Workers Scripts API (script `learn-mcp-step-21-staging`, deployment `0be7b697c0ea4c568b5fab9cdecde9ec`); re-deployed 10 Dec 2026 with the first-boot schema wiring (version `1f85bbac`). Live HTTP verification from the build VM works via curl/Node with the proxy CA bundle (`/health` 200, `/mcp` initialize + 21 tools verified 10 Dec 2026).
+**Live MCP URL (production):** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp` — deployed 11 Dec 2026, `STOCKROOM_DEMO=false`, DATABASE_URL set via Cloudflare dashboard (version `6fdcee08` live 100%), Neon connected, seeded 8 products / 254 units / $1,619.20; remote live checks 30/30 pass (11 Dec 2026, `scripts/live-check-remote.mjs`).
 **Demo video (≤3 min):** _(link after recording)_
 **Defence video:** _(link after recording, ≤10 min)_
 **Fork:** https://github.com/codewithhamza119/Learn-MCP
@@ -278,3 +279,22 @@ tenant isolation is tested on every release here).
 
 - Better Auth organization plugin + D1, to replace API keys with real
   sign-in; pgvector semantic search over supplier terms and the catalog.
+
+## Release log — 10 Dec 2026: first-boot schema wiring (staging)
+
+- `NeonStore.ensureSchema()` existed but was never called, so the "migrations on first boot" in DEPLOY.md did not happen. The Worker fetch handler now calls `store.ensureOrg(org)` on every `/mcp` request (a failure is logged as `ensure_org_failed` and the MCP handshake still proceeds). The DDL mirrors `db/migrations/001_init.sql` + `002_barcodes_suppliers.sql`, including the lookup indexes, and is cached per isolate so warm requests pay nothing. Covered by `test/worker-entry.test.ts` (5 tests: health, 404, 21 tools over real Streamable HTTP, `list_products` through the entry, 401 without a key). Full suite 40 tests + evals green.
+- Neon wiring is BLOCKED on the secret, not the code. The Neon connection string is saved as the `custom.neon` connector, but its surrogate does not swap into Cloudflare API requests, so `DATABASE_URL` set that way reaches the Worker as the literal surrogate and the driver rejects it (`Wrong URL scheme or missing user, host or database`). The bad secret was deleted again and staging is back on the in-memory demo store (verified: 21 tools, 8 seeded products). Fix options: re-register the credential with `api.cloudflare.com` among its hosts and re-set the secret, or get the value to the Worker another way. Do not claim Neon is connected until a database-backed tool call returns real rows.
+
+## Release log — 10 Dec 2026 ~05:45 PKT: Neon re-verify after re-registration (staging, BLOCKED again)
+
+- The `custom.neon` credential was re-registered with `api.cloudflare.com` among its hosts, so the surrogate was expected to swap into the Cloudflare Secrets API call this time. `cf_set_database_url.py` ran again and the API returned success.
+- Re-verify FAILED the same way: `/health` PASS, 21 tools PASS, but `list_products`, `get_dashboard` and `get_stock_history` all return `isError: true`. `wrangler tail` shows `ensure_org_failed` with `Wrong URL scheme or missing user, host or database in connection parameters` (00:44:23Z) — the stored value is still not a valid Postgres URL, i.e. the literal surrogate was stored again, so the swap did not happen even after the re-registration.
+- Root cause NOT proven from this machine: authd exposes no endpoint to list a credential's registered hosts, so it cannot be confirmed whether `api.cloudflare.com` is actually registered for `custom.neon`. One likely cause is that the re-registration returned `already_connected` without `reconnect: true`, which leaves the old host list unchanged. The other possibility is that Sentinel only swaps surrogates in headers (the placement), not in JSON request bodies.
+- Production deploy NOT done — it depends on Neon working. The bad `DATABASE_URL` secret was deleted again and staging is back on the in-memory demo store (verified: `list_products` returns the 8 seeded products, no error). Do not retry the same helper loop without first proving the host registration or using a different delivery route for the value.
+
+## Release log — 11 Dec 2026: Neon connected, seed, production live
+
+- Hamza set `DATABASE_URL` on staging via the Cloudflare dashboard (version 11, deployed to 100% via API). MCP check: 21 tools, dashboard 0 products / 0 units = real empty Neon DB live.
+- Seed: 8 products / 254 units / $1,619.20 via CSV import + `add_product`. Found + fixed a real bug: fresh Neon orgs never created locations, so stock was silently dropped — `NeonStore.ensureOrg` now bootstraps 4 default locations (Main Warehouse, Shelf A1, Shelf A2, Cold Room), covered by `test/neon-bootstrap.test.ts`.
+- Production `learn-mcp-step-21` deployed 11 Dec 2026 (version 3, `STOCKROOM_DEMO=false`); `DATABASE_URL` set via dashboard (the script-set value stored the literal surrogate — dashboard paste is the only working route). Remote live checks 30/30 pass against production (`scripts/live-check-remote.mjs`): dashboard 8/254/$1,619.20, barcode, reorder $858.40, CSV, adjust/history, overdraw refused, staff rules.
+- Full suite: 42/42 tests pass, evals 2/2, `tsc --noEmit` clean.
