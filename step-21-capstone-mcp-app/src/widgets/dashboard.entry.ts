@@ -42,6 +42,13 @@ function render(): void {
   const topByValue = (data.topByValue as { sku: string; name: string; value: number }[] | undefined) ?? [];
   const recentMovements = (data.recentMovements as { sku: string; delta: number; reason: string; createdAt: string }[] | undefined) ?? [];
   const maxCat = Math.max(0, ...valueByCategory.map((c) => c.value));
+  // `get_dashboard` returns KPIs + categories + movements but NO `products`
+  // array (only `list_products` does), so gating the empty state on
+  // `products.length` showed "No product data yet" under a fully populated
+  // dashboard. The empty state means "no tool result has arrived at all":
+  // show it only when nothing has arrived yet, never once any real data is
+  // on screen (KPIs already say "Products 0" for a genuinely empty org).
+  const hasData = gotData && (kpis.length > 0 || products.length > 0 || valueByCategory.length > 0 || topByValue.length > 0 || recentMovements.length > 0);
   const shown = products.filter((p) =>
     !filter ||
     p.name.toLowerCase().includes(filter) ||
@@ -90,7 +97,7 @@ function render(): void {
               <td>${stockBadge(p)}</td>
             </tr>`).join("") || `<tr><td colspan="4" class="empty">No products match "${esc(filter)}".</td></tr>`}
           </tbody>
-        </table>` : `<p class="empty">No product data yet — ask for the dashboard or product list.</p>`}
+        </table>` : hasData ? "" : `<p class="empty">No product data yet — ask for the dashboard or product list.</p>`}
     </div>`;
   const q = document.getElementById("q") as HTMLInputElement | null;
   q?.addEventListener("input", () => {

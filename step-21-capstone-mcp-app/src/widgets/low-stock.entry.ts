@@ -29,7 +29,7 @@ function render(): void {
   root.innerHTML = `
     <div class="wrap">
       <h1>⚠️ Low Stock Alerts</h1>
-      <p class="sub">${esc(orgName)} — ${items.length ? `${items.length} item(s) below minimum. Suggested reorder tops each item up to twice its minimum.` : "Nothing is low on stock. 🎉"}</p>
+      <p class="sub">${!gotData ? "Loading low-stock alerts…" : `${esc(orgName)} — ${items.length ? `${items.length} item(s) below minimum. Suggested reorder tops each item up to twice its minimum.` : "Nothing is low on stock. 🎉"}`}</p>
       ${items.length ? `<table>
         <thead><tr><th>Product</th><th>Stock</th><th>Min</th><th>Reorder</th></tr></thead>
         <tbody>
