@@ -135,8 +135,12 @@ export interface Store {
   moveStock(orgId: string, sku: string, fromLocationId: string, toLocationId: string, qty: number): Promise<ProductWithStock>;
   getLowStock(orgId: string): Promise<ProductWithStock[]>;
   listLocations(orgId: string): Promise<Location[]>;
+  /** Add a storage location (name is unique per company). Managers only. */
+  addLocation(orgId: string, name: string): Promise<Location>;
   listSuppliers(orgId: string): Promise<Supplier[]>;
   addSupplier(orgId: string, input: Omit<Supplier, "id" | "orgId">): Promise<Supplier>;
+  /** Delete a supplier. Refused while a product or purchase order references it. */
+  deleteSupplier(orgId: string, supplierId: string): Promise<{ id: string; name: string }>;
   createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[]): Promise<PurchaseOrder>;
   listPurchaseOrders(orgId: string): Promise<PurchaseOrder[]>;
   receivePurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder>;
@@ -145,6 +149,12 @@ export interface Store {
   searchProducts(orgId: string, query: string): Promise<ProductWithStock[]>;
   createOrder(orgId: string, sku: string, qty: number): Promise<Order>;
   cancelOrder(orgId: string, orderId: string): Promise<Order>;
+  /** Delete a product and its stock rows. Any open order reserving it is
+   *  cancelled first (its reservation releases). Refused while the product
+   *  is on a draft/ordered purchase order — cancel that PO first. */
+  deleteProduct(orgId: string, sku: string): Promise<{ sku: string; cancelledOrders: number }>;
+  /** Cancel a draft/ordered purchase order. Received POs cannot be cancelled. */
+  cancelPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder>;
 }
 
 export class StockroomError extends Error {
@@ -163,7 +173,7 @@ export class StockroomError extends Error {
 export const DEMO_ORG_ID = "org_acme";
 export const DEMO_ORG_NAME = "Acme Distributors";
 
-interface SeedProduct {
+export interface SeedProduct {
   sku: string;
   name: string;
   category: string;
@@ -171,29 +181,79 @@ interface SeedProduct {
   price: number;
   minQuantity: number;
   unit: string;
-  /** EAN-13 style barcode for scanning (demo values). */
+  /** EAN-13 style barcode for scanning. */
   barcode: string;
-  /** Preferred supplier: "kwt" = Karachi Wholesale Traders, "ldfc" = Lahore Dry Fruit Co. */
-  supplier: "kwt" | "ldfc";
+  /** Preferred supplier key — see SEED_SUPPLIERS. */
+  supplier: "tzd" | "mlt" | "swe" | "aps" | "gzd";
   stock: { location: string; qty: number }[];
 }
 
-const SEED_PRODUCTS: SeedProduct[] = [
-  { sku: "SKU-TEA-001", name: "Green Tea 500g", category: "Beverages", description: "Premium green tea leaves, 500g pack.", price: 4.2, minQuantity: 20, unit: "pack", barcode: "8901234567001", supplier: "kwt", stock: [{ location: "Shelf A1", qty: 145 }] },
-  { sku: "SKU-RICE-002", name: "Basmati Rice 5kg", category: "Grains", description: "Aged basmati rice, 5kg bag.", price: 12.5, minQuantity: 30, unit: "bag", barcode: "8901234567002", supplier: "kwt", stock: [{ location: "Shelf A2", qty: 62 }] },
-  { sku: "SKU-OIL-003", name: "Cooking Oil 1L", category: "Pantry", description: "Refined cooking oil, 1 litre bottle.", price: 3.8, minQuantity: 25, unit: "bottle", barcode: "8901234567003", supplier: "kwt", stock: [{ location: "Shelf A1", qty: 18 }] },
-  { sku: "SKU-SUG-004", name: "Sugar 1kg", category: "Pantry", description: "White refined sugar, 1kg pack.", price: 1.1, minQuantity: 40, unit: "pack", barcode: "8901234567004", supplier: "kwt", stock: [{ location: "Shelf A2", qty: 12 }] },
-  { sku: "SKU-SOAP-005", name: "Laundry Soap 2kg", category: "Household", description: "Laundry detergent powder, 2kg box.", price: 5.6, minQuantity: 15, unit: "box", barcode: "8901234567005", supplier: "kwt", stock: [{ location: "Shelf A1", qty: 9 }] },
-  { sku: "SKU-FLOUR-006", name: "Wheat Flour 10kg", category: "Grains", description: "Whole wheat flour, 10kg bag.", price: 8.9, minQuantity: 20, unit: "bag", barcode: "8901234567006", supplier: "kwt", stock: [{ location: "Cold Room", qty: 0 }] },
-  { sku: "SKU-DATES-007", name: "Premium Dates 1kg", category: "Dry Fruit", description: "Ajwa dates, 1kg box.", price: 15.0, minQuantity: 10, unit: "box", barcode: "8901234567007", supplier: "ldfc", stock: [{ location: "Cold Room", qty: 5 }] },
-  { sku: "SKU-ALM-008", name: "Almonds 500g", category: "Dry Fruit", description: "California almonds, 500g pack.", price: 9.4, minQuantity: 10, unit: "pack", barcode: "8901234567008", supplier: "ldfc", stock: [{ location: "Cold Room", qty: 3 }] },
+// Professional tech-retail catalog: 40 products across 8 categories —
+// the range a mobile & laptop shop actually carries. The first 8 SKUs are
+// the original demo range, re-imagined as tech; the rest fill the shelves.
+// Mix is deliberate: 8 low-stock, 2 out of stock, and the oversell story
+// below (GAM-040) so alerts demo end to end.
+// Sell price is `price`; supplier cost is recorded per purchase-order line
+// (PO unitPrice), not on the product — the product is the sell catalog.
+export const SEED_PRODUCTS: SeedProduct[] = [
+  // Laptops
+  { sku: "SKU-LAP-001", name: "MacBook Air M4 13-inch 16GB/256GB", category: "Laptops", description: "Apple M4 chip, 16GB unified memory, 256GB SSD, 13.6-inch Liquid Retina. 12-month Apple warranty. Serial-tracked.", price: 999, minQuantity: 3, unit: "unit", barcode: "8901234567101", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 6 }] },
+  { sku: "SKU-LAP-002", name: "MacBook Pro M4 14-inch 24GB/512GB", category: "Laptops", description: "Apple M4 Pro chip, 24GB unified memory, 512GB SSD, 14.2-inch Liquid Retina XDR. 12-month Apple warranty. Serial-tracked.", price: 1599, minQuantity: 2, unit: "unit", barcode: "8901234567102", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 4 }] },
+  { sku: "SKU-LAP-003", name: "Dell XPS 14 Core Ultra 7 16GB/512GB", category: "Laptops", description: "Intel Core Ultra 7, 16GB RAM, 512GB SSD, 14-inch InfinityEdge display. 12-month Dell warranty. Serial-tracked.", price: 1299, minQuantity: 2, unit: "unit", barcode: "8901234567103", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 5 }] },
+  { sku: "SKU-LAP-004", name: "HP Pavilion 15 Ryzen 7 16GB/512GB", category: "Laptops", description: "AMD Ryzen 7 8840U, 16GB RAM, 512GB SSD, 15.6-inch FHD display. 12-month HP warranty. Serial-tracked.", price: 749, minQuantity: 3, unit: "unit", barcode: "8901234567104", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 8 }] },
+  { sku: "SKU-LAP-005", name: "Lenovo IdeaPad Slim 5 14-inch 16GB/512GB", category: "Laptops", description: "Intel Core i5-13420H, 16GB RAM, 512GB SSD, 14-inch 2.2K display. 12-month Lenovo warranty. Serial-tracked.", price: 649, minQuantity: 5, unit: "unit", barcode: "8901234567105", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 3 }] },
+  // Smartphones
+  { sku: "SKU-PHN-006", name: "Samsung Galaxy S24 8GB/256GB", category: "Smartphones", description: "6.2-inch Dynamic AMOLED, 8GB RAM, 256GB storage, 50MP camera. 12-month Samsung warranty. Serial-tracked (IMEI).", price: 799, minQuantity: 3, unit: "unit", barcode: "8901234567106", supplier: "mlt", stock: [{ location: "Secure Cabinet", qty: 7 }] },
+  { sku: "SKU-PHN-007", name: "Samsung Galaxy A55 8GB/128GB", category: "Smartphones", description: "6.6-inch Super AMOLED, 8GB RAM, 128GB storage, 50MP camera. 12-month Samsung warranty. Serial-tracked (IMEI).", price: 449, minQuantity: 4, unit: "unit", barcode: "8901234567107", supplier: "mlt", stock: [{ location: "Secure Cabinet", qty: 12 }] },
+  { sku: "SKU-PHN-008", name: "iPhone 16 128GB", category: "Smartphones", description: "6.1-inch OLED, 128GB storage, A18 chip, 48MP camera. 12-month Apple warranty. Serial-tracked (IMEI).", price: 799, minQuantity: 3, unit: "unit", barcode: "8901234567108", supplier: "mlt", stock: [{ location: "Secure Cabinet", qty: 5 }] },
+  { sku: "SKU-PHN-009", name: "iPhone 16 Pro 256GB", category: "Smartphones", description: "6.3-inch ProMotion OLED, 256GB storage, A18 Pro chip, 48MP camera. 12-month Apple warranty. Serial-tracked (IMEI).", price: 1099, minQuantity: 4, unit: "unit", barcode: "8901234567109", supplier: "mlt", stock: [{ location: "Secure Cabinet", qty: 3 }] },
+  { sku: "SKU-PHN-010", name: "Google Pixel 9 12GB/128GB", category: "Smartphones", description: "6.3-inch OLED, 12GB RAM, 128GB storage, 50MP camera. 12-month Google warranty. Serial-tracked (IMEI).", price: 699, minQuantity: 3, unit: "unit", barcode: "8901234567110", supplier: "mlt", stock: [{ location: "Secure Cabinet", qty: 6 }] },
+  { sku: "SKU-PHN-011", name: "Xiaomi Redmi Note 13 Pro 8GB/256GB", category: "Smartphones", description: "6.67-inch AMOLED, 8GB RAM, 256GB storage, 200MP camera. 12-month Xiaomi warranty. Serial-tracked (IMEI).", price: 329, minQuantity: 5, unit: "unit", barcode: "8901234567111", supplier: "mlt", stock: [{ location: "Secure Cabinet", qty: 0 }] },
+  // Tablets
+  { sku: "SKU-TAB-012", name: "iPad 10th Gen 64GB Wi-Fi", category: "Tablets", description: "10.9-inch Liquid Retina, 64GB Wi-Fi, A14 Bionic. 12-month Apple warranty. Serial-tracked.", price: 349, minQuantity: 3, unit: "unit", barcode: "8901234567112", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 9 }] },
+  { sku: "SKU-TAB-013", name: "iPad Air M2 11-inch 128GB", category: "Tablets", description: "11-inch Liquid Retina, 128GB Wi-Fi, Apple M2 chip. 12-month Apple warranty. Serial-tracked.", price: 599, minQuantity: 2, unit: "unit", barcode: "8901234567113", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 4 }] },
+  { sku: "SKU-TAB-014", name: "Samsung Galaxy Tab S9 FE 128GB", category: "Tablets", description: "10.9-inch LCD, 128GB Wi-Fi, Exynos 1380. 12-month Samsung warranty. Serial-tracked.", price: 449, minQuantity: 3, unit: "unit", barcode: "8901234567114", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 6 }] },
+  { sku: "SKU-TAB-015", name: "Samsung Galaxy Tab A9 64GB", category: "Tablets", description: "8.7-inch LCD, 64GB Wi-Fi, 4GB RAM. 12-month Samsung warranty. Serial-tracked.", price: 199, minQuantity: 4, unit: "unit", barcode: "8901234567115", supplier: "tzd", stock: [{ location: "Secure Cabinet", qty: 2 }] },
+  // Smartwatches
+  { sku: "SKU-WCH-016", name: "Apple Watch SE 2 GPS 40mm", category: "Smartwatches", description: "40mm GPS, Retina display, watchOS, swim-proof. 12-month Apple warranty. Serial-tracked.", price: 249, minQuantity: 3, unit: "unit", barcode: "8901234567116", supplier: "mlt", stock: [{ location: "Display Shelf A", qty: 8 }] },
+  { sku: "SKU-WCH-017", name: "Apple Watch Series 10 GPS 45mm", category: "Smartwatches", description: "45mm GPS, Retina display, S10 chip, watchOS. 12-month Apple warranty. Serial-tracked.", price: 399, minQuantity: 2, unit: "unit", barcode: "8901234567117", supplier: "mlt", stock: [{ location: "Display Shelf A", qty: 5 }] },
+  { sku: "SKU-WCH-018", name: "Samsung Galaxy Watch 6 44mm", category: "Smartwatches", description: "44mm Bluetooth, AMOLED, Wear OS, 5ATM. 12-month Samsung warranty. Serial-tracked.", price: 279, minQuantity: 3, unit: "unit", barcode: "8901234567118", supplier: "mlt", stock: [{ location: "Display Shelf A", qty: 7 }] },
+  { sku: "SKU-WCH-019", name: "Amazfit GTR 4", category: "Smartwatches", description: "47mm AMOLED, Bluetooth calls, 14-day battery. 12-month Amazfit warranty. Serial-tracked.", price: 199, minQuantity: 4, unit: "unit", barcode: "8901234567119", supplier: "mlt", stock: [{ location: "Display Shelf A", qty: 0 }] },
+  // Audio
+  { sku: "SKU-AUD-020", name: "AirPods Pro 2 USB-C", category: "Audio", description: "Active noise cancellation, USB-C charging case, H2 chip. 12-month Apple warranty.", price: 249, minQuantity: 5, unit: "unit", barcode: "8901234567120", supplier: "swe", stock: [{ location: "Display Shelf A", qty: 15 }] },
+  { sku: "SKU-AUD-021", name: "AirPods 4", category: "Audio", description: "USB-C charging case, H2 chip, IP54 dust and water resistant. 12-month Apple warranty.", price: 129, minQuantity: 5, unit: "unit", barcode: "8901234567121", supplier: "swe", stock: [{ location: "Display Shelf A", qty: 18 }] },
+  { sku: "SKU-AUD-022", name: "Samsung Galaxy Buds 2 Pro", category: "Audio", description: "Active noise cancellation, 24-bit Hi-Fi audio, IPX7. 12-month Samsung warranty.", price: 189, minQuantity: 4, unit: "unit", barcode: "8901234567122", supplier: "swe", stock: [{ location: "Display Shelf A", qty: 10 }] },
+  { sku: "SKU-AUD-023", name: "Sony WH-1000XM5 Headphones", category: "Audio", description: "Industry-leading noise cancelling, 30-hour battery, LDAC. 12-month Sony warranty.", price: 399, minQuantity: 3, unit: "unit", barcode: "8901234567123", supplier: "swe", stock: [{ location: "Display Shelf A", qty: 6 }] },
+  { sku: "SKU-AUD-024", name: "JBL Flip 6 Speaker", category: "Audio", description: "Portable Bluetooth speaker, IP67 waterproof, 12-hour playtime. 12-month JBL warranty.", price: 129, minQuantity: 4, unit: "unit", barcode: "8901234567124", supplier: "swe", stock: [{ location: "Display Shelf A", qty: 11 }] },
+  { sku: "SKU-AUD-025", name: "Anker Soundcore Life Q30", category: "Audio", description: "Hybrid active noise cancelling, 40-hour playtime, LDAC. 18-month Anker warranty.", price: 79, minQuantity: 6, unit: "unit", barcode: "8901234567125", supplier: "swe", stock: [{ location: "Display Shelf A", qty: 4 }] },
+  // Accessories
+  { sku: "SKU-ACC-026", name: "Apple 20W USB-C Charger", category: "Accessories", description: "20W USB-C fast charger for iPhone and iPad. 12-month Apple warranty.", price: 19, minQuantity: 10, unit: "unit", barcode: "8901234567126", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 42 }] },
+  { sku: "SKU-ACC-027", name: "Anker 65W GaN Charger", category: "Accessories", description: "65W GaN dual USB-C fast charger for laptops and phones. 18-month Anker warranty.", price: 39, minQuantity: 8, unit: "unit", barcode: "8901234567127", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 25 }] },
+  { sku: "SKU-ACC-028", name: "USB-C Cable 1m Braided", category: "Accessories", description: "1m braided USB-C to USB-C cable, 60W charging. 18-month Anker warranty.", price: 12, minQuantity: 15, unit: "unit", barcode: "8901234567128", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 60 }] },
+  { sku: "SKU-ACC-029", name: "Lightning Cable 1m", category: "Accessories", description: "1m Lightning to USB-C cable, MFi certified. 12-month Apple warranty.", price: 15, minQuantity: 10, unit: "unit", barcode: "8901234567129", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 35 }] },
+  { sku: "SKU-ACC-030", name: "Anker PowerCore 10000 Power Bank", category: "Accessories", description: "10,000mAh power bank, 22.5W fast charging, USB-C. 18-month Anker warranty.", price: 29, minQuantity: 8, unit: "unit", barcode: "8901234567130", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 22 }] },
+  { sku: "SKU-ACC-031", name: "iPhone 16 Clear Case", category: "Accessories", description: "Crystal-clear protective case for iPhone 16, MagSafe compatible. 6-month warranty.", price: 25, minQuantity: 10, unit: "unit", barcode: "8901234567131", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 30 }] },
+  { sku: "SKU-ACC-032", name: "Samsung S24 Silicone Case", category: "Accessories", description: "Soft silicone protective case for Galaxy S24. 6-month warranty.", price: 22, minQuantity: 10, unit: "unit", barcode: "8901234567132", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 9 }] },
+  // Networking
+  { sku: "SKU-NET-033", name: "TP-Link Archer AX55 Wi-Fi 6 Router", category: "Networking", description: "AX3000 Wi-Fi 6 router, dual-band, 4 gigabit ports. 24-month TP-Link warranty.", price: 99, minQuantity: 3, unit: "unit", barcode: "8901234567133", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 8 }] },
+  { sku: "SKU-NET-034", name: "TP-Link Deco X20 Mesh 2-Pack", category: "Networking", description: "AX1800 whole-home mesh Wi-Fi 6, 2-pack, covers up to 3,700 sq ft. 24-month TP-Link warranty.", price: 179, minQuantity: 2, unit: "unit", barcode: "8901234567134", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 5 }] },
+  { sku: "SKU-NET-035", name: "Netgear Nighthawk RAX50", category: "Networking", description: "AX5400 Wi-Fi 6 router, 6 streams, 5 gigabit ports. 24-month Netgear warranty.", price: 249, minQuantity: 4, unit: "unit", barcode: "8901234567135", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 3 }] },
+  { sku: "SKU-NET-036", name: "TP-Link 8-Port Gigabit Switch", category: "Networking", description: "8-port gigabit Ethernet switch, plug-and-play, metal case. 24-month TP-Link warranty.", price: 29, minQuantity: 5, unit: "unit", barcode: "8901234567136", supplier: "aps", stock: [{ location: "Display Shelf B", qty: 14 }] },
+  // Gaming
+  { sku: "SKU-GAM-037", name: "PlayStation 5 Slim Disc 1TB", category: "Gaming", description: "PlayStation 5 Slim disc edition, 1TB SSD, DualSense controller included. 12-month Sony warranty. Serial-tracked.", price: 499, minQuantity: 2, unit: "unit", barcode: "8901234567137", supplier: "gzd", stock: [{ location: "Secure Cabinet", qty: 4 }] },
+  { sku: "SKU-GAM-038", name: "Xbox Series X 1TB", category: "Gaming", description: "Xbox Series X, 1TB SSD, 4K gaming, controller included. 12-month Microsoft warranty. Serial-tracked.", price: 499, minQuantity: 2, unit: "unit", barcode: "8901234567138", supplier: "gzd", stock: [{ location: "Secure Cabinet", qty: 3 }] },
+  { sku: "SKU-GAM-039", name: "DualSense Wireless Controller", category: "Gaming", description: "DualSense wireless controller for PS5, haptic feedback, USB-C. 12-month Sony warranty.", price: 69, minQuantity: 5, unit: "unit", barcode: "8901234567139", supplier: "gzd", stock: [{ location: "Display Shelf A", qty: 12 }] },
+  { sku: "SKU-GAM-040", name: "Nintendo Switch OLED 64GB", category: "Gaming", description: "Nintendo Switch OLED, 64GB storage, 7-inch OLED screen, dock included. 12-month Nintendo warranty. Serial-tracked.", price: 349, minQuantity: 2, unit: "unit", barcode: "8901234567140", supplier: "gzd", stock: [{ location: "Secure Cabinet", qty: 5 }] },
 ];
 
-const SEED_LOCATIONS = ["Main Warehouse", "Shelf A1", "Shelf A2", "Cold Room"];
+export const SEED_LOCATIONS = ["Main Warehouse", "Display Shelf A", "Display Shelf B", "Secure Cabinet"];
 
-const SEED_SUPPLIERS = [
-  { name: "Karachi Wholesale Traders", contact: "orders@kwt.example · +92 300 1112223", terms: "Net 30 days. Free delivery over Rs 50,000. Returns within 7 days for damaged goods." },
-  { name: "Lahore Dry Fruit Co.", contact: "sales@ldfc.example · +92 321 4445556", terms: "Net 15 days. 2% discount on advance payment. Minimum order Rs 10,000." },
+export const SEED_SUPPLIERS = [
+  { key: "tzd", name: "TechZone Distributors", contact: "orders@techzone.example · +92 300 1112233", terms: "Net 30 days. Free delivery over $5,000. DOA replacement within 14 days." },
+  { key: "mlt", name: "MobileLink Traders", contact: "sales@mobilelink.example · +92 321 4445566", terms: "Net 15 days. 2% discount on advance payment. Minimum order $1,000." },
+  { key: "swe", name: "SoundWave Electronics", contact: "sales@soundwave.example · +92 333 7778899", terms: "Net 21 days. 3% discount on orders over $2,500. Audio only, no consoles on credit." },
+  { key: "aps", name: "AccessPro Supplies", contact: "orders@accesspro.example · +92 300 2223344", terms: "Net 30 days. Free delivery over $1,500. Bulk packs of 12+." },
+  { key: "gzd", name: "GameZone Distributors", contact: "sales@gamezone.example · +92 321 6667788", terms: "Net 15 days. Consoles sealed-box only. Defective consoles replaced within 30 days." },
 ];
 
 // ---------------------------------------------------------------------------
@@ -237,16 +297,18 @@ export class MemoryStore implements Store {
   }
 
   private seed(orgId: string, s: OrgState): void {
+    let warehouseId: string | null = null;
     for (const name of SEED_LOCATIONS) {
-      const loc: Location = { id: newId("loc"), orgId, name, parentId: name === "Main Warehouse" ? null : "loc_main" };
+      const loc: Location = { id: newId("loc"), orgId, name, parentId: name === "Main Warehouse" ? null : warehouseId };
+      if (name === "Main Warehouse") warehouseId = loc.id;
       s.locations.set(name, loc);
     }
     // Suppliers first: seed products reference them as preferred supplier.
     const supplierIds: Record<string, string> = {};
     for (const sup of SEED_SUPPLIERS) {
-      const supplier: Supplier = { id: newId("sup"), orgId, ...sup };
+      const supplier: Supplier = { id: newId("sup"), orgId, name: sup.name, contact: sup.contact, terms: sup.terms };
       s.suppliers.set(supplier.id, supplier);
-      supplierIds[sup.name.includes("Karachi") ? "kwt" : "ldfc"] = supplier.id;
+      supplierIds[sup.key] = supplier.id;
     }
     for (const p of SEED_PRODUCTS) {
       const product: Product = {
@@ -263,20 +325,22 @@ export class MemoryStore implements Store {
     }
     // Demo story: one genuine oversell (open order reserves more than stock)
     // and one stale oversell (cancelled order whose reservation must be released).
-    const dates = s.products.get("SKU-DATES-007")!;
-    const almonds = s.products.get("SKU-ALM-008")!;
-    const genuine: Order = { id: "ord_genuine", orgId, sku: dates.sku, qty: 8, status: "open", createdAt: new Date().toISOString() };
-    const stale: Order = { id: "ord_stale", orgId, sku: almonds.sku, qty: 6, status: "cancelled", createdAt: new Date().toISOString() };
+    const switchOled = s.products.get("SKU-GAM-040")!;
+    const redmi = s.products.get("SKU-PHN-011")!;
+    const genuine: Order = { id: "ord_genuine", orgId, sku: switchOled.sku, qty: 8, status: "open", createdAt: new Date().toISOString() };
+    const stale: Order = { id: "ord_stale", orgId, sku: redmi.sku, qty: 6, status: "cancelled", createdAt: new Date().toISOString() };
     s.orders.set(genuine.id, genuine);
     s.orders.set(stale.id, stale);
-    // A received PO in history for the demo.
-    const sup1 = [...s.suppliers.values()][0];
+    // An open PO in history for the demo. The Q30 is low-stock but already on
+    // this PO, so get_reorder_suggestions excludes it — the exclusion rule,
+    // demoed live. Unit prices here are supplier cost, not sell price.
+    const poSupplier = [...s.suppliers.values()].find((x) => x.name === "SoundWave Electronics")!;
     const po: PurchaseOrder = {
-      id: "po_1001", orgId, supplierId: sup1.id, supplierName: sup1.name,
+      id: "po_1001", orgId, supplierId: poSupplier.id, supplierName: poSupplier.name,
       status: "ordered",
       items: [
-        { productId: s.products.get("SKU-OIL-003")!.id, sku: "SKU-OIL-003", qty: 50, unitPrice: 3.4 },
-        { productId: s.products.get("SKU-SUG-004")!.id, sku: "SKU-SUG-004", qty: 100, unitPrice: 0.95 },
+        { productId: s.products.get("SKU-AUD-025")!.id, sku: "SKU-AUD-025", qty: 20, unitPrice: 55 },
+        { productId: s.products.get("SKU-AUD-023")!.id, sku: "SKU-AUD-023", qty: 10, unitPrice: 280 },
       ],
       createdAt: new Date().toISOString(),
     };
@@ -439,6 +503,18 @@ export class MemoryStore implements Store {
     return this.withStock(s, p);
   }
 
+
+  async addLocation(orgId: string, name: string): Promise<Location> {
+    const s = this.state(orgId);
+    const clean = name.trim();
+    if (!clean) throw new StockroomError("Location name is required.", "validation");
+    if ([...s.locations.values()].some((l) => l.name.toLowerCase() === clean.toLowerCase())) throw new StockroomError(`Location "${clean}" already exists.`, "conflict");
+    const warehouse = [...s.locations.values()].find((l) => l.name === "Main Warehouse");
+    const loc: Location = { id: newId("loc"), orgId, name: clean, parentId: clean === "Main Warehouse" ? null : (warehouse?.id ?? null) };
+    s.locations.set(clean, loc);
+    return loc;
+  }
+
   async getLowStock(orgId: string): Promise<ProductWithStock[]> {
     const s = this.state(orgId);
     const all = [...s.products.values()].map((p) => this.withStock(s, p));
@@ -458,6 +534,17 @@ export class MemoryStore implements Store {
     const supplier: Supplier = { id: newId("sup"), orgId, ...input };
     s.suppliers.set(supplier.id, supplier);
     return supplier;
+  }
+
+
+  async deleteSupplier(orgId: string, supplierId: string): Promise<{ id: string; name: string }> {
+    const s = this.state(orgId);
+    const sup = s.suppliers.get(supplierId);
+    if (!sup) throw new StockroomError(`No supplier with id ${supplierId}.`, "not_found");
+    if ([...s.products.values()].some((p) => p.supplierId === supplierId)) throw new StockroomError(`${sup.name} is still the preferred supplier of one or more products — reassign those first.`, "conflict");
+    if ([...s.purchaseOrders.values()].some((po) => po.supplierId === supplierId)) throw new StockroomError(`${sup.name} still has purchase orders — cancel or receive those first.`, "conflict");
+    s.suppliers.delete(supplierId);
+    return { id: supplierId, name: sup.name };
   }
 
   async createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[]): Promise<PurchaseOrder> {
@@ -573,6 +660,33 @@ export class MemoryStore implements Store {
     if (o.status === "fulfilled") throw new StockroomError(`Order ${orderId} is already fulfilled and cannot be cancelled.`, "conflict");
     o.status = "cancelled";
     return o;
+  }
+
+  async deleteProduct(orgId: string, sku: string): Promise<{ sku: string; cancelledOrders: number }> {
+    const s = this.state(orgId);
+    const key = sku.toUpperCase();
+    const p = s.products.get(key);
+    if (!p) throw new StockroomError(`No product with SKU ${sku}.`, "not_found");
+    const blocking = [...s.purchaseOrders.values()].find((po) => (po.status === "ordered" || po.status === "draft") && po.items.some((i) => i.productId === p.id));
+    if (blocking) throw new StockroomError(`${key} is on open purchase order ${blocking.id} — cancel that purchase order first.`, "conflict");
+    let cancelledOrders = 0;
+    for (const o of s.orders.values()) {
+      if (o.sku === key && (o.status === "open" || o.status === "paid")) { o.status = "cancelled"; cancelledOrders++; }
+    }
+    for (const k of [...s.stock.keys()]) if (k.startsWith(`${key}|`)) s.stock.delete(k);
+    for (const po of s.purchaseOrders.values()) po.items = po.items.filter((i) => i.productId !== p.id);
+    s.products.delete(key);
+    return { sku: key, cancelledOrders };
+  }
+
+  async cancelPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder> {
+    const s = this.state(orgId);
+    const po = s.purchaseOrders.get(poId);
+    if (!po) throw new StockroomError(`No purchase order ${poId}.`, "not_found");
+    if (po.status === "received") throw new StockroomError(`Purchase order ${poId} was already received and cannot be cancelled.`, "conflict");
+    if (po.status === "cancelled") throw new StockroomError(`Purchase order ${poId} is already cancelled.`, "conflict");
+    po.status = "cancelled";
+    return po;
   }
 }
 
@@ -701,7 +815,28 @@ export class NeonStore implements Store {
     const sql = this.client();
     const q = `%${(opts.search ?? "").toLowerCase()}%`;
     const rows = await sql`SELECT * FROM products WHERE org_id = ${orgId} AND (CAST(${opts.search ?? ""} AS TEXT) = '' OR LOWER(name) LIKE ${q} OR LOWER(sku) LIKE ${q} OR LOWER(category) LIKE ${q} OR CAST(barcode AS TEXT) LIKE ${q}) AND (CAST(${opts.category ?? ""} AS TEXT) = '' OR LOWER(category) = LOWER(${opts.category ?? ""})) ORDER BY name LIMIT 500`;
-    let products = await Promise.all(rows.map((r) => this.withStock(orgId, this.rowToProduct(r))));
+    const base = rows.map((r) => this.rowToProduct(r));
+    // Stock + reservations for the whole page in TWO aggregate queries.
+    // The old code ran withStock() per product (2 queries each, fired
+    // concurrently with Promise.all) — with 29 products that is 58 Neon
+    // requests in one burst and the list fails outright; with 8 it worked.
+    // Three sequential queries total, however many products the org has.
+    const stockRows = await sql`SELECT s.product_id, l.id AS location_id, l.name AS location_name, s.quantity FROM stock s JOIN locations l ON l.id = s.location_id JOIN products p ON p.id = s.product_id WHERE p.org_id = ${orgId}`;
+    const stockByProduct = new Map<string, { locationId: string; locationName: string; quantity: number }[]>();
+    for (const r of stockRows) {
+      const list = stockByProduct.get(String(r.product_id)) ?? [];
+      list.push({ locationId: String(r.location_id), locationName: String(r.location_name), quantity: Number(r.quantity) });
+      stockByProduct.set(String(r.product_id), list);
+    }
+    const resRows = await sql`SELECT sku, COALESCE(SUM(qty), 0) AS reserved FROM orders WHERE org_id = ${orgId} AND status IN ('open', 'paid') GROUP BY sku`;
+    const reservedBySku = new Map<string, number>(resRows.map((r) => [String(r.sku), Number(r.reserved ?? 0)]));
+    let products: ProductWithStock[] = base.map((p) => {
+      const locations = stockByProduct.get(p.id) ?? [];
+      const totalStock = locations.reduce((n, l) => n + l.quantity, 0);
+      const reserved = reservedBySku.get(p.sku) ?? 0;
+      const available = totalStock - reserved;
+      return { ...p, totalStock, reserved, available, isLow: totalStock < p.minQuantity, isOversold: available < 0, locations };
+    });
     if (opts.lowStockOnly) products = products.filter((p) => p.isLow);
     if (opts.inStockOnly) products = products.filter((p) => p.totalStock > 0);
     if (opts.minPrice !== undefined) products = products.filter((p) => p.price >= opts.minPrice!);
@@ -818,6 +953,20 @@ export class NeonStore implements Store {
     return after;
   }
 
+
+  async addLocation(orgId: string, name: string): Promise<Location> {
+    const sql = this.client();
+    const clean = name.trim();
+    if (!clean) throw new StockroomError("Location name is required.", "validation");
+    const dup = await sql`SELECT id FROM locations WHERE org_id = ${orgId} AND LOWER(name) = LOWER(${clean}) LIMIT 1`;
+    if (dup.length > 0) throw new StockroomError(`Location "${clean}" already exists.`, "conflict");
+    const id = `loc_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    const wh = await sql`SELECT id FROM locations WHERE org_id = ${orgId} AND name = 'Main Warehouse' LIMIT 1`;
+    const parentId = clean === "Main Warehouse" ? null : (wh.length > 0 ? String(wh[0].id) : null);
+    await sql`INSERT INTO locations (id, org_id, name, parent_id) VALUES (${id}, ${orgId}, ${clean}, ${parentId})`;
+    return { id, orgId, name: clean, parentId };
+  }
+
   async getLowStock(orgId: string): Promise<ProductWithStock[]> {
     const { products } = await this.listProducts(orgId, { limit: 500 });
     return products.filter((p) => p.isLow).sort((a, b) => a.totalStock / a.minQuantity - b.totalStock / b.minQuantity);
@@ -840,6 +989,19 @@ export class NeonStore implements Store {
     const id = `sup_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
     await sql`INSERT INTO suppliers (id, org_id, name, contact, terms) VALUES (${id}, ${orgId}, ${input.name}, ${input.contact}, ${input.terms})`;
     return { id, orgId, ...input };
+  }
+
+
+  async deleteSupplier(orgId: string, supplierId: string): Promise<{ id: string; name: string }> {
+    const sql = this.client();
+    const rows = await sql`SELECT * FROM suppliers WHERE org_id = ${orgId} AND id = ${supplierId} LIMIT 1`;
+    if (rows.length === 0) throw new StockroomError(`No supplier with id ${supplierId}.`, "not_found");
+    const usedByProduct = await sql`SELECT id FROM products WHERE org_id = ${orgId} AND supplier_id = ${supplierId} LIMIT 1`;
+    if (usedByProduct.length > 0) throw new StockroomError(`${String(rows[0].name)} is still the preferred supplier of one or more products — reassign those first.`, "conflict");
+    const usedByPo = await sql`SELECT id FROM purchase_orders WHERE org_id = ${orgId} AND supplier_id = ${supplierId} LIMIT 1`;
+    if (usedByPo.length > 0) throw new StockroomError(`${String(rows[0].name)} still has purchase orders — cancel or receive those first.`, "conflict");
+    await sql`DELETE FROM suppliers WHERE id = ${supplierId} AND org_id = ${orgId}`;
+    return { id: supplierId, name: String(rows[0].name) };
   }
 
   async createPurchaseOrder(orgId: string, supplierId: string, items: { sku: string; qty: number; unitPrice: number }[]): Promise<PurchaseOrder> {
@@ -957,5 +1119,29 @@ export class NeonStore implements Store {
     if (String(rows[0].status) === "fulfilled") throw new StockroomError(`Order ${orderId} is already fulfilled and cannot be cancelled.`, "conflict");
     await sql`UPDATE orders SET status = 'cancelled' WHERE org_id = ${orgId} AND id = ${orderId}`;
     return { id: orderId, orgId, sku: String(rows[0].sku), qty: Number(rows[0].qty), status: "cancelled", createdAt: String(rows[0].created_at) };
+  }
+
+  async deleteProduct(orgId: string, sku: string): Promise<{ sku: string; cancelledOrders: number }> {
+    const p = await this.getProduct(orgId, sku);
+    if (!p) throw new StockroomError(`No product with SKU ${sku}.`, "not_found");
+    const sql = this.client();
+    const blocking = await sql`SELECT po.id FROM po_items pi JOIN purchase_orders po ON po.id = pi.po_id WHERE po.org_id = ${orgId} AND pi.product_id = ${p.id} AND po.status IN ('draft', 'ordered') LIMIT 1`;
+    if (blocking.length > 0) throw new StockroomError(`${p.sku} is on open purchase order ${String(blocking[0].id)} — cancel that purchase order first.`, "conflict");
+    const cancelled = await sql`UPDATE orders SET status = 'cancelled' WHERE org_id = ${orgId} AND sku = ${p.sku} AND status IN ('open', 'paid') RETURNING id`;
+    await sql`DELETE FROM stock WHERE product_id = ${p.id}`;
+    await sql`DELETE FROM po_items WHERE product_id = ${p.id}`;
+    await sql`DELETE FROM products WHERE id = ${p.id} AND org_id = ${orgId}`;
+    return { sku: p.sku, cancelledOrders: cancelled.length };
+  }
+
+  async cancelPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder> {
+    const pos = await this.listPurchaseOrders(orgId);
+    const po = pos.find((x) => x.id === poId);
+    if (!po) throw new StockroomError(`No purchase order ${poId}.`, "not_found");
+    if (po.status === "received") throw new StockroomError(`Purchase order ${poId} was already received and cannot be cancelled.`, "conflict");
+    if (po.status === "cancelled") throw new StockroomError(`Purchase order ${poId} is already cancelled.`, "conflict");
+    const sql = this.client();
+    await sql`UPDATE purchase_orders SET status = 'cancelled' WHERE id = ${poId} AND org_id = ${orgId}`;
+    return { ...po, status: "cancelled" };
   }
 }

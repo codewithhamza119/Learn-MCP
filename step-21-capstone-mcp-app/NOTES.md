@@ -1,9 +1,9 @@
 # NOTES.md — Stockroom Inventory (learn-mcp step 21 capstone)
 
 **Live MCP URL (staging):** `https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp` — deployed 10 Dec 2026 via Workers Scripts API (script `learn-mcp-step-21-staging`, deployment `0be7b697c0ea4c568b5fab9cdecde9ec`); re-deployed 10 Dec 2026 with the first-boot schema wiring (version `1f85bbac`). Live HTTP verification from the build VM works via curl/Node with the proxy CA bundle (`/health` 200, `/mcp` initialize + 21 tools verified 10 Dec 2026).
-**Live MCP URL (production):** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp` — deployed 11 Dec 2026, `STOCKROOM_DEMO=false`, DATABASE_URL set via Cloudflare dashboard (version `6fdcee08` live 100%), Neon connected, seeded 8 products / 254 units / $1,619.20; remote live checks 30/30 pass (11 Dec 2026, `scripts/live-check-remote.mjs`).
-**Demo video (≤3 min):** _(link after recording)_
-**Defence video:** _(link after recording, ≤10 min)_
+**Live MCP URL (production):** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp` — deployed 11 Dec 2026, `STOCKROOM_DEMO=false`, DATABASE_URL set via Cloudflare dashboard (version `e5449546` live 100%), Neon connected, tech catalog seeded: 40 products / 441 units / $89,446.00 (8 low, 2 out, 1 oversold); 26 tools; remote live checks via `scripts/live-check-remote.mjs` (see release log below).
+**Demo video (2m45s):** `~/workspace/goals/stockroom-mcp-app-hackathon/files/demo-video.mp4` — captioned visual track (no TTS on the VM; voiceover to be recorded over it)
+**Defence video (8m30s):** `~/workspace/goals/stockroom-mcp-app-hackathon/files/defence-video.mp4` — same format
 **Fork:** https://github.com/codewithhamza119/Learn-MCP
 
 ## What I built, in my own words
@@ -178,8 +178,8 @@ screen, and every canned call returns the expected result (including the
 refusal case: removing 999 sugar returns an error, stock unchanged).
 Cross-tenant suite: 3/3 pass. Full suite: **35/35 tests pass**
 (`npm test`, 10 Dec 2026). Live `wrangler dev` check: server answers
-over Streamable HTTP (dashboard KPIs 8 products / 254 units / $1,619.20 /
-6 low / 1 out / 1 oversold; low-stock lowest-first; adjust works;
+over Streamable HTTP (dashboard KPIs 40 products / 441 units / $89,446.00 /
+8 low / 2 out / 1 oversold; low-stock lowest-first; adjust works;
 overdraw refused with `isError`; widget HTML served from `ui://`).
 
 Manual pass (30 prompts asked in claude.ai and ChatGPT, recording which
@@ -328,3 +328,15 @@ tenant isolation is tested on every release here).
   no key 401, wrong query key 401, query-param key lists 21 tools and
   dashboard 8 products / 254 units / $1,619.20 as org_acme manager, old
   Bearer manager key still lists 21 tools + dashboard.
+
+## Release log — 11 Dec 2026: professional polish + tech catalog (staging 30ab67d1 / production a5f4637f)
+
+- **Dashboard-card timeout (ChatGPT) — root cause + fix.** The four MCP Apps widgets registered `ontoolresult`/`ontoolinput` handlers but never called `app.connect()`, so the `ui/initialize` handshake never happened. Claude tolerates a missing handshake; ChatGPT waits for it and times the card out. All four widgets now call `app.connect().catch(...)` after registering handlers; static render still stands if the host never answers. Not yet re-tested in ChatGPT (needs the live browser) — see "still to verify" below.
+- **Tech catalog replaces the 8-product grocery seed** (full replacement, per the 11 Dec steer): 40 products, 8 categories, 5 suppliers, 4 locations; specs + warranty + serial-tracking in `description` (the product model has no cost field — supplier cost lives on PO lines, `unitPrice`). Live figures, verified on staging AND production (shared Neon DB): **40 products / 441 units / $89,446.00; low 8, out 2 (SKU-PHN-011, SKU-WCH-019), oversold 1 (SKU-GAM-040: 5 in stock, 8 reserved), open orders 1, open POs 1 (po_1001, SoundWave, $3,900)**. Top category Laptops $26,824; top product SKU-LAP-003 Dell XPS 14 $6,495. Reorder this week $17,601.00.
+- **Live bug found + fixed: `NeonStore.listProducts` burst.** It fired 2 Neon queries per product concurrently (`Promise.all`) — fine at 8 products, hard-fails at ~29. Stock + reservations for a page now come from 2 aggregate queries (3 sequential total, any catalog size); `limit` is honoured before the work. Regression test in `test/neon-bootstrap.test.ts`. Verified live after redeploy.
+- **New tools — 21 → 26.** `delete_product` (manager, two-step confirm; cancels open orders reserving it, refused on a draft/ordered PO), `cancel_purchase_order` (manager), `delete_supplier` (manager, two-step confirm; refused while referenced by any product or PO), `list_locations` + `add_location` (manager). The last two closed a real gap found during the re-seed: the live DB still had the old location set (ensureOrg only bootstraps a fresh org), so `move_stock` to "Secure Cabinet" failed — locations are now manageable via tools, and `scripts/reseed-live.ts` creates any missing seed location first. `import_products_csv` now accepts an optional `description` column.
+- **Reseed script** (`scripts/reseed-live.ts`, idempotent): cancel open POs → delete non-seed products (confirm) → delete orphan suppliers → add missing locations/suppliers → import the 40-row tech CSV in 5-row batches with single-row retries → move stock to seed locations → recreate the demo story (oversold order + open PO) only if none open → verify dashboard figures, exit 1 otherwise. Live re-seed result: `RESEED OK`, dashboard 40/441/$89,446, low 8, out 2, orders 1, POs 1, oversold 1. One leftover: the old supplier "Karachi Wholesale Traders" is kept — the cancelled grocery PO still references it and `delete_supplier` intentionally refuses while ANY PO references a supplier (PO history integrity; `list_purchase_orders` inner-joins suppliers).
+- **Tests: 74/74 pass (9 files), evals 2/2, `tsc --noEmit` clean, `scripts/check-architecture.sh` clean.** Remote live checks 30/30 pass against staging AND production (`scripts/live-check-remote.mjs`, manager key). Deploys: staging version `30ab67d1`, production version `a5f4637f`.
+- **Docs:** `APP-README.md` (26-tool table, tech demo story, screenshots note), `CLIENT.md`, `SUBMISSION-CHECKLIST.md`, `DEPLOY.md` updated; new `api-tool-reference.md` (one page) + `example-conversations.md` (3 worked conversations) under the goal files folder. Video scripts rewritten to the tech catalog. Videos rendered on the VM (ffmpeg + PIL, navy/gold cards, timed to the scripts): demo 2m45s, defence 8m30s — visual tracks with the voiceover lines as captions; no TTS exists on the VM and no browser screenshots were available, so the voiceover + real screen recordings are still to be added by Hamza.
+- **Known deviations (documented, not silently fixed mid-deadline):** Zod schemas use bare shapes (SDK v2 deprecates them in favour of `z.object(...)` — existing style kept); rate limiting belongs in a Durable Object per the step-11 pattern, NOT in-memory in the Worker, so no in-memory limiter was added — documented as a follow-up. Auth is API-key-per-company (step-4 Better Auth + D1 is the documented upgrade).
+- **Still to verify (needs the live browser):** re-test the ChatGPT dashboard card after the `connect()` fix; retake `claude.png` / `chatgpt.png` screenshots in the step folder after the re-seed; record the voiceover over the two video tracks. DO NOT SUBMIT — the form is open but empty; only Hamza says submit. Do NOT revoke the ChatGPT test key yet.

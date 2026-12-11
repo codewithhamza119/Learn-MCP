@@ -223,12 +223,12 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       title: "List Products",
       description: "List products with live stock levels. Filter by search text, category, price range or stock status; sort by name, price, stock or stock value.",
       inputSchema: {
-        search: z.string().optional().describe("Text to match against name, SKU, barcode or category"),
-        category: z.string().optional().describe("Category to filter by"),
+        search: z.string().trim().max(100).optional().describe("Text to match against name, SKU, barcode or category"),
+        category: z.string().trim().max(60).optional().describe("Category to filter by"),
         low_stock_only: z.boolean().optional().describe("Only products below their minimum quantity"),
         in_stock_only: z.boolean().optional().describe("Only products with stock above zero"),
-        min_price: z.number().min(0).optional().describe("Minimum unit price in USD"),
-        max_price: z.number().min(0).optional().describe("Maximum unit price in USD"),
+        min_price: z.number().min(0).max(1_000_000).optional().describe("Minimum unit price in USD"),
+        max_price: z.number().min(0).max(1_000_000).optional().describe("Maximum unit price in USD"),
         sort_by: z.enum(["name", "price", "stock", "value"]).optional().describe("Sort order (default: name)"),
         limit: z.number().int().min(1).max(100).optional().describe("Max products to return (default 50)"),
       },
@@ -263,7 +263,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     {
       title: "Get Product",
       description: "Get one product by SKU or barcode, with stock by location, reserved and available quantities.",
-      inputSchema: { sku: z.string().describe("Product SKU (e.g. SKU-TEA-001) or barcode (e.g. 8901234567001)") },
+      inputSchema: { sku: z.string().trim().min(1).max(64).describe("Product SKU (e.g. SKU-LAP-001) or barcode (e.g. 8901234567101)") },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
@@ -286,7 +286,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     {
       title: "Lookup by Barcode",
       description: "Find a product by scanning its barcode (EAN-13/UPC). Returns the product with live stock.",
-      inputSchema: { barcode: z.string().describe("Barcode to scan, e.g. 8901234567001") },
+      inputSchema: { barcode: z.string().trim().min(1).max(32).describe("Barcode to scan, e.g. 8901234567001") },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
@@ -309,16 +309,16 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       title: "Add Product",
       description: "Add a new product to the catalog with an optional initial stock quantity, barcode and preferred supplier. Managers only.",
       inputSchema: {
-        sku: z.string().describe("Unique SKU, e.g. SKU-TEA-002"),
-        name: z.string().describe("Product name"),
-        category: z.string().describe("Category, e.g. Beverages"),
-        description: z.string().optional().describe("Short description"),
-        price: z.number().min(0).describe("Unit price in USD"),
-        min_quantity: z.number().int().min(0).describe("Reorder point — below this the product counts as low stock"),
-        unit: z.string().optional().describe("Unit, e.g. pack, bag, bottle"),
-        initial_stock: z.number().int().min(0).optional().describe("Initial stock quantity (default 0)"),
-        barcode: z.string().optional().describe("Barcode (EAN-13/UPC) for scanning, e.g. 8901234567009"),
-        supplier_id: z.string().optional().describe("Preferred supplier id from list_suppliers (for reorder suggestions)"),
+        sku: z.string().trim().min(1).max(64).describe("Unique SKU, e.g. SKU-LAP-002"),
+        name: z.string().trim().min(1).max(120).describe("Product name"),
+        category: z.string().trim().min(1).max(60).describe("Category, e.g. Laptops"),
+        description: z.string().trim().max(500).optional().describe("Short description"),
+        price: z.number().min(0).max(1_000_000).describe("Unit price in USD"),
+        min_quantity: z.number().int().min(0).max(1_000_000).describe("Reorder point — below this the product counts as low stock"),
+        unit: z.string().trim().max(20).optional().describe("Unit, e.g. unit"),
+        initial_stock: z.number().int().min(0).max(1_000_000).optional().describe("Initial stock quantity (default 0)"),
+        barcode: z.string().trim().max(32).optional().describe("Barcode (EAN-13/UPC) for scanning, e.g. 8901234567113"),
+        supplier_id: z.string().trim().max(64).optional().describe("Preferred supplier id from list_suppliers (for reorder suggestions)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -342,6 +342,36 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     },
   );
 
+  server.registerTool(
+    "delete_product",
+    {
+      title: "Delete Product",
+      description: "Permanently delete a product and its stock rows. Any open order reserving it is cancelled first and its reservation released. Refused while the product is on a draft or ordered purchase order — cancel that purchase order first. Two-step confirmation: call first without confirm to preview, then again with confirm=true to apply. Managers only.",
+      inputSchema: {
+        sku: z.string().trim().min(1).max(64).describe("Product SKU"),
+        confirm: z.boolean().optional().describe("Confirm the permanent delete (default false)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        needManager();
+        if (!args.confirm) {
+          const p = await store.getProduct(org.orgId, args.sku);
+          if (!p) throw new StockroomError(`No product with SKU ${args.sku}.`, "not_found");
+          throw new StockroomError(`Delete not confirmed — call delete_product again with confirm=true to permanently delete ${p.sku} (${p.name}, ${p.totalStock} in stock, ${p.reserved} reserved). This cannot be undone.`, "validation");
+        }
+        const r = await store.deleteProduct(org.orgId, args.sku);
+        return {
+          content: [{ type: "text" as const, text: `Deleted ${r.sku} and its stock rows.` + (r.cancelledOrders > 0 ? ` Cancelled ${r.cancelledOrders} open order(s) reserving it; their reservations are released.` : "") }],
+          structuredContent: { sku: r.sku, cancelledOrders: r.cancelledOrders },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
   registerAppTool(
     server,
     "adjust_stock",
@@ -349,9 +379,9 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       title: "Adjust Stock",
       description: "Add or remove stock for a product (purchase, sale, damage, recount). Negative stock is refused.",
       inputSchema: {
-        sku: z.string().describe("Product SKU"),
-        delta: z.number().int().describe("Change in units: positive to add, negative to remove (cannot go below zero)"),
-        reason: z.string().describe("Why the stock is changing, e.g. 'sale', 'purchase', 'damaged', 'recount'"),
+        sku: z.string().trim().min(1).max(64).describe("Product SKU"),
+        delta: z.number().int().min(-1_000_000).max(1_000_000).describe("Change in units: positive to add, negative to remove (cannot go below zero)"),
+        reason: z.string().trim().min(1).max(120).describe("Why the stock is changing, e.g. 'sale', 'purchase', 'damaged', 'recount'"),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: "ui://stockroom/adjust-stock.html" } },
@@ -371,15 +401,60 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
   );
 
   server.registerTool(
+    "list_locations",
+    {
+      title: "List Locations",
+      description: "List the storage locations (warehouse, shelves, secure cabinet) stock can sit in.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async () => {
+      try {
+        const locs = await store.listLocations(org.orgId);
+        return {
+          content: [{ type: "text" as const, text: locs.length === 0 ? "No locations yet." : `Locations for ${org.orgName}:\n` + locs.map((l) => `- ${l.name}`).join("\n") }],
+          structuredContent: { locations: locs.map((l) => ({ id: l.id, name: l.name })) },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_location",
+    {
+      title: "Add Location",
+      description: "Add a storage location (name is unique per company). Managers only.",
+      inputSchema: {
+        name: z.string().trim().min(1).max(80).describe("Location name, e.g. 'Secure Cabinet'"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        needManager();
+        const loc = await store.addLocation(org.orgId, args.name);
+        return {
+          content: [{ type: "text" as const, text: `Added location ${loc.name}.` }],
+          structuredContent: { id: loc.id, name: loc.name },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
+  server.registerTool(
     "move_stock",
     {
       title: "Move Stock",
       description: "Move a quantity of a product from one location to another.",
       inputSchema: {
-        sku: z.string().describe("Product SKU"),
-        from_location: z.string().describe("Location name to move from, e.g. 'Main Warehouse'"),
-        to_location: z.string().describe("Location name to move to"),
-        qty: z.number().int().min(1).describe("Quantity to move"),
+        sku: z.string().trim().min(1).max(64).describe("Product SKU"),
+        from_location: z.string().trim().min(1).max(80).describe("Location name to move from, e.g. 'Main Warehouse'"),
+        to_location: z.string().trim().min(1).max(80).describe("Location name to move to"),
+        qty: z.number().int().min(1).max(100_000).describe("Quantity to move"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -437,7 +512,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     {
       title: "Search Products",
       description: "Search products by meaning-ish text match across SKU, name, category and description, best match first. (pgvector semantic search is the documented next step; see NOTES.md.)",
-      inputSchema: { query: z.string().describe("What to look for, e.g. 'tea' or 'rice'") },
+      inputSchema: { query: z.string().trim().min(1).max(100).describe("What to look for, e.g. 'macbook' or 'cable'") },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
@@ -463,7 +538,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       title: "Stock History",
       description: "Show the stock audit log: every stock change (add, remove, receive, move, import) with quantity, reason and time, newest first. Filter by SKU to see one product's history.",
       inputSchema: {
-        sku: z.string().optional().describe("Product SKU to filter by (omit for all products)"),
+        sku: z.string().trim().max(64).optional().describe("Product SKU to filter by (omit for all products)"),
         limit: z.number().int().min(1).max(100).optional().describe("Max entries (default 20)"),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -551,7 +626,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     "import_products_csv",
     {
       title: "Import Products CSV",
-      description: "Bulk import products from CSV text (columns: sku,name,category,price,min_quantity,unit,initial_stock,barcode,supplier_id). Two-step confirmation (step 16 pattern): call first with dry_run=true (default) to preview what would change, then call again with dry_run=false and confirm=true to apply. Managers only. Rows with errors are reported and skipped; valid rows still import.",
+      description: "Bulk import products from CSV text (columns: sku,name,category,price,min_quantity,unit,initial_stock,barcode,supplier_id,description — description is optional). Two-step confirmation (step 16 pattern): call first with dry_run=true (default) to preview what would change, then call again with dry_run=false and confirm=true to apply. Managers only. Rows with errors are reported and skipped; valid rows still import.",
       inputSchema: {
         csv: z.string().max(200_000).describe("CSV text, first row is the header"),
         dry_run: z.boolean().optional().describe("Preview only, write nothing (default true)"),
@@ -585,7 +660,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
             try {
               const res = await store.upsertProduct(org.orgId, {
                 sku, name: r.name.trim(), category: (r.category ?? "General").trim(),
-                description: "", price, minQuantity: minQ, unit: (r.unit ?? "unit").trim(),
+                description: (r.description ?? "").trim().slice(0, 500), price, minQuantity: minQ, unit: (r.unit ?? "unit").trim(),
                 initialStock: initial, barcode: (r.barcode ?? "").trim() || undefined,
                 supplierId: (r.supplier_id ?? "").trim() || null,
               });
@@ -646,9 +721,9 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       title: "Add Supplier",
       description: "Add a supplier. Managers only.",
       inputSchema: {
-        name: z.string().describe("Supplier name"),
-        contact: z.string().describe("Contact — email and/or phone"),
-        terms: z.string().describe("Payment and delivery terms"),
+        name: z.string().trim().min(1).max(120).describe("Supplier name"),
+        contact: z.string().trim().min(1).max(200).describe("Contact — email and/or phone"),
+        terms: z.string().trim().min(1).max(500).describe("Payment and delivery terms"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -666,6 +741,37 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     },
   );
 
+  server.registerTool(
+    "delete_supplier",
+    {
+      title: "Delete Supplier",
+      description: "Permanently delete a supplier. Refused while any product lists it as preferred supplier or any purchase order references it — reassign those first. Two-step confirmation: call first without confirm to preview, then again with confirm=true to apply. Managers only.",
+      inputSchema: {
+        supplier_id: z.string().trim().min(1).max(64).describe("Supplier id from list_suppliers"),
+        confirm: z.boolean().optional().describe("Confirm the permanent delete (default false)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        needManager();
+        if (!args.confirm) {
+          const sups = await store.listSuppliers(org.orgId);
+          const sup = sups.find((x) => x.id === args.supplier_id);
+          if (!sup) throw new StockroomError(`No supplier with id ${args.supplier_id}.`, "not_found");
+          throw new StockroomError(`Delete not confirmed — call delete_supplier again with confirm=true to permanently delete ${sup.name}. This cannot be undone.`, "validation");
+        }
+        const r = await store.deleteSupplier(org.orgId, args.supplier_id);
+        return {
+          content: [{ type: "text" as const, text: `Deleted supplier ${r.name}.` }],
+          structuredContent: { id: r.id, name: r.name },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
   // -- Purchase orders ---------------------------------------------------------
   registerAppTool(
     server,
@@ -674,12 +780,12 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       title: "Create Purchase Order",
       description: "Create a purchase order with a supplier for one or more products. Stock is added only when the order is received.",
       inputSchema: {
-        supplier_id: z.string().describe("Supplier id from list_suppliers"),
+        supplier_id: z.string().trim().min(1).max(64).describe("Supplier id from list_suppliers"),
         items: z.array(z.object({
-          sku: z.string().describe("Product SKU"),
-          qty: z.number().int().min(1).describe("Quantity to order"),
-          unit_price: z.number().min(0).describe("Agreed unit price in USD"),
-        })).min(1).describe("Items to order"),
+          sku: z.string().trim().min(1).max(64).describe("Product SKU"),
+          qty: z.number().int().min(1).max(100_000).describe("Quantity to order"),
+          unit_price: z.number().min(0).max(1_000_000).describe("Agreed unit price in USD"),
+        })).min(1).max(100).describe("Items to order"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: "ui://stockroom/po-card.html" } },
@@ -731,7 +837,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     {
       title: "Receive Purchase Order",
       description: "Mark a purchase order as received: its items are added to stock. Managers only. Receiving twice is refused — stock is never double-added.",
-      inputSchema: { po_id: z.string().describe("Purchase order id") },
+      inputSchema: { po_id: z.string().trim().min(1).max(64).describe("Purchase order id") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
@@ -748,6 +854,28 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     },
   );
 
+  server.registerTool(
+    "cancel_purchase_order",
+    {
+      title: "Cancel Purchase Order",
+      description: "Cancel a draft or ordered purchase order. Received purchase orders cannot be cancelled — their stock is already in. Managers only.",
+      inputSchema: { po_id: z.string().trim().min(1).max(64).describe("Purchase order id") },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        needManager();
+        const po = await store.cancelPurchaseOrder(org.orgId, args.po_id);
+        return {
+          content: [{ type: "text" as const, text: `Cancelled purchase order ${po.id} from ${po.supplierName}. Nothing was received; no stock changed.` }],
+          structuredContent: { id: po.id, supplierName: po.supplierName, status: po.status, items: po.items },
+        };
+      } catch (e) {
+        return errText(e);
+      }
+    },
+  );
+
   // -- Orders (reservations / oversell diagnosis) ------------------------------
   server.registerTool(
     "create_order",
@@ -755,8 +883,8 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
       title: "Create Customer Order",
       description: "Create a customer order that reserves stock. If reservations exceed stock, the product shows as oversold — a human decides, the server never silently releases a paid order's reservation.",
       inputSchema: {
-        sku: z.string().describe("Product SKU"),
-        qty: z.number().int().min(1).describe("Quantity ordered"),
+        sku: z.string().trim().min(1).max(64).describe("Product SKU"),
+        qty: z.number().int().min(1).max(100_000).describe("Quantity ordered"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -780,7 +908,7 @@ export function buildServer(org: OrgContext, store: Store, widgets: WidgetMap): 
     {
       title: "Cancel Customer Order",
       description: "Cancel an open order and release its stock reservation. Fulfilled orders cannot be cancelled.",
-      inputSchema: { order_id: z.string().describe("Order id") },
+      inputSchema: { order_id: z.string().trim().min(1).max(64).describe("Order id") },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {

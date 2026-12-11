@@ -38,10 +38,10 @@ function isErr(result: unknown): boolean {
 describe("barcodes", () => {
   it("seed products have barcodes; lookup works by barcode and via get_product", async () => {
     const { client } = await connect();
-    const res = await client.callTool({ name: "lookup_by_barcode", arguments: { barcode: "8901234567001" } });
-    expect(structured<{ sku: string }>(res).sku).toBe("SKU-TEA-001");
-    const viaGet = await client.callTool({ name: "get_product", arguments: { sku: "8901234567002" } });
-    expect(structured<{ barcode: string }>(viaGet).barcode).toBe("8901234567002");
+    const res = await client.callTool({ name: "lookup_by_barcode", arguments: { barcode: "8901234567101" } });
+    expect(structured<{ sku: string }>(res).sku).toBe("SKU-LAP-001");
+    const viaGet = await client.callTool({ name: "get_product", arguments: { sku: "8901234567102" } });
+    expect(structured<{ barcode: string }>(viaGet).barcode).toBe("8901234567102");
     const unknown = await client.callTool({ name: "lookup_by_barcode", arguments: { barcode: "0000000000000" } });
     expect(isErr(unknown)).toBe(true);
   });
@@ -50,7 +50,7 @@ describe("barcodes", () => {
     const store = new MemoryStore();
     await expect(store.addProduct(DEMO_ORG_ID, {
       sku: "SKU-DUP-001", name: "x", category: "y", description: "", price: 1,
-      minQuantity: 1, unit: "pack", barcode: "8901234567001",
+      minQuantity: 1, unit: "unit", barcode: "8901234567101",
     })).rejects.toThrow(/already used/);
   });
 });
@@ -60,13 +60,13 @@ describe("advanced search and filters", () => {
     const { client } = await connect();
     const byPrice = await client.callTool({ name: "list_products", arguments: { sort_by: "price" } });
     const cheapest = structured<{ products: { sku: string; price: number }[] }>(byPrice).products;
-    expect(cheapest[0].sku).toBe("SKU-SUG-004"); // $1.10 is cheapest
+    expect(cheapest[0].sku).toBe("SKU-ACC-028"); // $12.00 is cheapest
     const byValue = await client.callTool({ name: "list_products", arguments: { sort_by: "value" } });
-    expect(structured<{ products: { sku: string }[] }>(byValue).products[0].sku).toBe("SKU-RICE-002"); // 62 x $12.50
-    const range = await client.callTool({ name: "list_products", arguments: { min_price: 10, max_price: 13 } });
-    expect(structured<{ total: number }>(range).total).toBe(1); // rice only
+    expect(structured<{ products: { sku: string }[] }>(byValue).products[0].sku).toBe("SKU-LAP-003"); // 5 x $1,299.00
+    const range = await client.callTool({ name: "list_products", arguments: { min_price: 60, max_price: 80 } });
+    expect(structured<{ total: number }>(range).total).toBe(2); // DualSense $69, Q30 $79
     const inStock = await client.callTool({ name: "list_products", arguments: { in_stock_only: true } });
-    expect(structured<{ total: number }>(inStock).total).toBe(7); // flour (0) excluded
+    expect(structured<{ total: number }>(inStock).total).toBe(38); // Redmi + Amazfit (0) excluded
   });
 });
 
@@ -76,9 +76,9 @@ describe("dashboard analytics", () => {
     const d = await store.getDashboard(DEMO_ORG_ID);
     const catSum = d.valueByCategory.reduce((n, c) => n + c.value, 0);
     expect(Math.abs(catSum - d.totalStockValue)).toBeLessThan(0.01);
-    expect(d.totalStockValue).toBeCloseTo(1619.2, 1);
-    expect(d.valueByCategory[0].category).toBe("Grains");
-    expect(d.topByValue[0].sku).toBe("SKU-RICE-002");
+    expect(d.totalStockValue).toBeCloseTo(89446, 1);
+    expect(d.valueByCategory[0].category).toBe("Laptops");
+    expect(d.topByValue[0].sku).toBe("SKU-LAP-003");
     expect(d.recentMovements).toEqual([]);
   });
 });
@@ -86,13 +86,13 @@ describe("dashboard analytics", () => {
 describe("stock history (audit log)", () => {
   it("records adjustments and filters by SKU", async () => {
     const { client } = await connect();
-    await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-TEA-001", delta: -5, reason: "sale" } });
-    await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-TEA-001", delta: 10, reason: "purchase" } });
-    const hist = await client.callTool({ name: "get_stock_history", arguments: { sku: "SKU-TEA-001" } });
+    await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-LAP-001", delta: -5, reason: "sale" } });
+    await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-LAP-001", delta: 10, reason: "purchase" } });
+    const hist = await client.callTool({ name: "get_stock_history", arguments: { sku: "SKU-LAP-001" } });
     const moves = structured<{ movements: { delta: number; reason: string }[] }>(hist).movements;
     expect(moves[0]).toMatchObject({ delta: 10, reason: "purchase" });
     expect(moves[1]).toMatchObject({ delta: -5, reason: "sale" });
-    const other = await client.callTool({ name: "get_stock_history", arguments: { sku: "SKU-RICE-002" } });
+    const other = await client.callTool({ name: "get_stock_history", arguments: { sku: "SKU-LAP-004" } });
     expect(structured<{ movements: unknown[] }>(other).movements).toEqual([]);
   });
 });
@@ -102,36 +102,35 @@ describe("reorder suggestions", () => {
     const { client } = await connect();
     const res = await client.callTool({ name: "get_reorder_suggestions", arguments: {} });
     const sc = structured<{ suppliers: { supplierName: string; items: { sku: string; suggestedQty: number }[]; totalCost: number }[]; grandTotal: number }>(res);
-    // Seed PO po_1001 already orders OIL + SUGAR, so they must NOT be suggested.
+    // Seed PO po_1001 already orders the Q30, so it must NOT be suggested.
     const allSkus = sc.suppliers.flatMap((g) => g.items.map((i) => i.sku));
-    expect(allSkus).not.toContain("SKU-OIL-003");
-    expect(allSkus).not.toContain("SKU-SUG-004");
-    expect(allSkus).toContain("SKU-FLOUR-006");
-    expect(allSkus).toContain("SKU-DATES-007");
-    const flour = sc.suppliers.flatMap((g) => g.items).find((i) => i.sku === "SKU-FLOUR-006")!;
-    expect(flour.suggestedQty).toBe(40); // min 20 x 2 - stock 0
-    expect(sc.suppliers.length).toBe(2); // KWT + Lahore Dry Fruit Co.
-    expect(sc.grandTotal).toBeCloseTo(858.4, 1);
+    expect(allSkus).not.toContain("SKU-AUD-025");
+    expect(allSkus).toContain("SKU-PHN-011");
+    expect(allSkus).toContain("SKU-WCH-019");
+    const redmi = sc.suppliers.flatMap((g) => g.items).find((i) => i.sku === "SKU-PHN-011")!;
+    expect(redmi.suggestedQty).toBe(10); // min 5 x 2 - stock 0
+    expect(sc.suppliers.length).toBe(3); // MobileLink, TechZone, AccessPro
+    expect(sc.grandTotal).toBeCloseTo(17601, 1);
   });
 });
 
 describe("CSV export and import", () => {
   const CSV = [
-    "sku,name,category,price,min_quantity,unit,initial_stock,barcode,supplier_id",
-    "SKU-NEW-001,Test Biscuits,Pantry,2.50,10,pack,25,8901234567099,",
-    "SKU-TEA-001,Green Tea 500g,Beverages,4.50,20,pack,,8901234567001,",
-    "BADROW,,,,,,,",
+    "sku,name,category,price,min_quantity,unit,initial_stock,barcode,supplier_id,description",
+    "SKU-NEW-001,Test USB-C Hub,Accessories,24.99,5,unit,25,8901234567199,,7-in-1 hub with HDMI and 100W pass-through",
+    "SKU-LAP-001,MacBook Air M4 13-inch 16GB/256GB,Laptops,1099.00,3,unit,,8901234567101,,\"Apple M4 chip, 16GB unified memory, 256GB SSD\"",
+    "BADROW,,,,,,,,",
   ].join("\n");
 
-  it("exports inventory as CSV with header + 8 rows", async () => {
+  it("exports inventory as CSV with header + 40 rows", async () => {
     const { client } = await connect();
     const res = await client.callTool({ name: "export_inventory_csv", arguments: {} });
     const sc = structured<{ count: number; csv: string }>(res);
-    expect(sc.count).toBe(8);
+    expect(sc.count).toBe(40);
     expect(sc.csv.split("\n")[0]).toBe("sku,barcode,name,category,price,min_quantity,unit,total_stock,reserved,available,supplier_id");
-    expect(sc.csv).toContain("SKU-TEA-001");
+    expect(sc.csv).toContain("SKU-LAP-001");
     const resource = await client.readResource({ uri: "stockroom://inventory.csv" });
-    expect((resource.contents[0] as { text?: string }).text).toContain("SKU-TEA-001");
+    expect((resource.contents[0] as { text?: string }).text).toContain("SKU-LAP-001");
   });
 
   it("dry-run previews without writing; confirm applies creates + updates + skips bad rows", async () => {
@@ -145,8 +144,8 @@ describe("CSV export and import", () => {
     // Nothing was written by the preview.
     const before = await client.callTool({ name: "get_product", arguments: { sku: "SKU-NEW-001" } });
     expect(isErr(before)).toBe(true);
-    const teaBefore = await client.callTool({ name: "get_product", arguments: { sku: "SKU-TEA-001" } });
-    expect(structured<{ price: number }>(teaBefore).price).toBe(4.2);
+    const macBefore = await client.callTool({ name: "get_product", arguments: { sku: "SKU-LAP-001" } });
+    expect(structured<{ price: number }>(macBefore).price).toBe(999);
 
     const applied = await client.callTool({ name: "import_products_csv", arguments: { csv: CSV, dry_run: false, confirm: true } });
     const ap = structured<{ mode: string; created: number; updated: number; failed: number }>(applied);
@@ -156,8 +155,11 @@ describe("CSV export and import", () => {
     expect(ap.failed).toBe(1);
     const created = await client.callTool({ name: "get_product", arguments: { sku: "SKU-NEW-001" } });
     expect(structured<{ totalStock: number }>(created).totalStock).toBe(25);
-    const teaAfter = await client.callTool({ name: "get_product", arguments: { sku: "SKU-TEA-001" } });
-    expect(structured<{ price: number }>(teaAfter).price).toBe(4.5);
+    // The description column landed: search matches a description-only word.
+    const byDesc = await client.callTool({ name: "search_products", arguments: { query: "HDMI" } });
+    expect(structured<{ items: { sku: string }[] }>(byDesc).items[0].sku).toBe("SKU-NEW-001");
+    const macAfter = await client.callTool({ name: "get_product", arguments: { sku: "SKU-LAP-001" } });
+    expect(structured<{ price: number }>(macAfter).price).toBe(1099);
     // Without confirm, dry_run=false still does not write.
     const noConfirm = await client.callTool({ name: "import_products_csv", arguments: { csv: CSV, dry_run: false } });
     expect(structured<{ mode: string }>(noConfirm).mode).toMatch(/PREVIEW/);
@@ -178,13 +180,13 @@ describe("roles", () => {
     expect(isErr(add)).toBe(true);
     expect(textOf(add)).toMatch(/manager/);
     const sups = await store.listSuppliers(DEMO_ORG_ID);
-    const po = await client.callTool({ name: "create_purchase_order", arguments: { supplier_id: sups[0].id, items: [{ sku: "SKU-OIL-003", qty: 1, unit_price: 1 }] } });
+    const po = await client.callTool({ name: "create_purchase_order", arguments: { supplier_id: sups[0].id, items: [{ sku: "SKU-AUD-023", qty: 1, unit_price: 1 }] } });
     expect(isErr(po)).toBe(true);
     expect(textOf(po)).toMatch(/manager/);
     // Daily ops are fine for staff.
-    const adj = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-TEA-001", delta: -1, reason: "sale" } });
+    const adj = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-LAP-001", delta: -1, reason: "sale" } });
     expect(isErr(adj)).toBe(false);
-    const order = await client.callTool({ name: "create_order", arguments: { sku: "SKU-TEA-001", qty: 1 } });
+    const order = await client.callTool({ name: "create_order", arguments: { sku: "SKU-LAP-001", qty: 1 } });
     expect(isErr(order)).toBe(false);
   });
 
@@ -213,6 +215,6 @@ describe("injection safety", () => {
     const list = await client.callTool({ name: "list_suppliers", arguments: {} });
     expect(textOf(list)).toContain(evil);
     const products = await client.callTool({ name: "list_products", arguments: {} });
-    expect(structured<{ total: number }>(products).total).toBe(8); // table intact
+    expect(structured<{ total: number }>(products).total).toBe(40); // table intact
   });
 });

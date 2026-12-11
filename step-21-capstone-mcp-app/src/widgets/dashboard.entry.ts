@@ -103,4 +103,10 @@ app.ontoolresult = (params) => {
   }
 };
 app.ontoolinput = () => render();
+// Complete the MCP Apps handshake (ui/initialize). Without connect() the
+// host never learns the widget is ready and ChatGPT times the card out —
+// Claude tolerates a missing handshake, ChatGPT does not. Handlers are
+// registered first so no one-shot notification is missed. If the host does
+// not answer, the static render above still stands.
+app.connect().catch((e) => console.warn("[stockroom] widget connect failed:", e));
 render();

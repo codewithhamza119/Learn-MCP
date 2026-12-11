@@ -15,7 +15,7 @@ touches the graded production URL. The production env sets
 ## Release checklist (run in order)
 
 - [ ] `npm run build` — widgets bundle + typecheck pass
-- [ ] `npm test` — 35 tests pass
+- [ ] `npm test` — 74 tests pass
 - [ ] `npm run evals` — 30/30 prompts pass
 - [ ] `bash scripts/check-architecture.sh` — boundaries hold
 - [ ] `git status` — no `.dev.vars`, no secrets, no `node_modules/` or

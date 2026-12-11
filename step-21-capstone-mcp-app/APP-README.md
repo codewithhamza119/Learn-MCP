@@ -13,8 +13,9 @@ or ChatGPT — the right screen appears in the chat.
   `org_id` on every row; in-memory store for local dev/tests
 - **Multi-tenant**: every query scoped to the company from auth — never from
   tool input. Cross-tenant suite in `test/tenant.test.ts`
-- **21 tools** with Zod schemas + annotations, 5 resources, 2 prompts,
-  1 skill playbook, 35 tests, 30-prompt eval set
+- **26 tools** with Zod schemas + annotations, 5 resources, 2 prompts,
+  1 skill playbook, 74 tests, 30-prompt eval set
+- **Live:** staging `https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp` · production `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp` — both on Neon, tech catalog: 40 products / 441 units / $89,446.00
 
 ## Prerequisites
 
@@ -30,7 +31,7 @@ must run before `npm run dev` on a fresh clone.
 ```bash
 npm install
 npm run build     # bundles widgets + typechecks (required on a fresh clone)
-npm test          # 35 tests: store, tools over real MCP, tenant isolation, extras, evals
+npm test          # 74 tests: store, tools over real MCP, tenant isolation, extras, evals, Neon batching
 npm run evals     # 30-prompt eval set (tool + screen choice)
 npm run dev       # wrangler dev on http://localhost:8787
 curl http://127.0.0.1:8787/health
@@ -64,6 +65,16 @@ Then connect it in Claude (Settings → Connectors → Add custom connector)
 and ChatGPT (Settings → Apps / custom MCP server), and take the
 `claude.png` / `chatgpt.png` screenshots for the step folder.
 
+## Screenshots
+
+- `claude.png` — dashboard widget in Claude (production `/mcp`, manager
+  key): KPIs 40 products / 441 units / $89,446.00. _(Pending: take after
+  the tech re-seed; earlier test chat saved as `claude-test-chat.pdf` in
+  the goal files folder.)_
+- `chatgpt.png` — low-stock list or dashboard in ChatGPT (production
+  `/mcp?api_key=` test key). _(Pending: retake after the re-seed; the
+  dashboard card timed out before the `app.connect()` fix — retest it.)_
+
 ## Tools
 
 | Tool | What it does | UI |
@@ -74,18 +85,21 @@ and ChatGPT (Settings → Apps / custom MCP server), and take the
 | `get_product` | One product by SKU or barcode: stock by location, reserved, available | — |
 | `lookup_by_barcode` | Find a product by scanning its barcode | — |
 | `add_product` | New product (+ initial stock, barcode, preferred supplier; manager) | — |
+| `delete_product` | Delete a product + stock rows; open orders reserving it are cancelled; refused on an open PO; two-step confirm (manager) | — |
 | `adjust_stock` | Add/remove stock (never below zero) | Form |
 | `move_stock` | Move qty between locations | — |
+| `list_locations` / `add_location` | Storage locations (add = manager) | — |
 | `get_low_stock` | Below minimum, lowest first, reorder suggestion + supplier | Alerts |
 | `search_products` | Text search, best match first | — |
 | `get_stock_history` | Stock audit log (every change, reason, time; filter by SKU) | — |
 | `get_reorder_suggestions` | What to reorder, grouped by supplier, with estimated cost | — |
 | `export_inventory_csv` | Full catalog + live stock as CSV text | — |
 | `import_products_csv` | Bulk import from CSV; dry-run preview first, then confirm (manager) | — |
-| `list_suppliers` / `add_supplier` | Suppliers + terms (add = manager) | — |
+| `list_suppliers` / `add_supplier` / `delete_supplier` | Suppliers + terms (add/delete = manager; delete refused while referenced) | — |
 | `create_purchase_order` | PO with a supplier; stock added only on receive (manager) | PO card |
 | `list_purchase_orders` | POs, newest first | — |
 | `receive_purchase_order` | Receive PO → stock in (manager; twice refused) | PO card |
+| `cancel_purchase_order` | Cancel a draft/ordered PO; received POs cannot be cancelled (manager) | — |
 | `create_order` / `cancel_order` | Customer orders reserve stock; cancel releases it | — |
 
 Resources: `stockroom://catalog`, `stockroom://supplier-terms`,
@@ -96,8 +110,8 @@ Prompts: `weekly-stock-check`, `weekly-reorder-review`.
 ## Roles
 
 - **staff** — read everything, adjust/move stock, create/cancel customer
-  orders. Cannot add products or suppliers, create/receive purchase
-  orders, or import CSV.
+  orders. Cannot add/delete products or suppliers, create/receive/cancel
+  purchase orders, or import CSV.
 - **manager** — everything staff can do, plus the above.
 - Roles come from the API key (`STOCKROOM_API_KEYS`), never from the
   client. In local demo mode the role is manager; add the header
@@ -106,15 +120,18 @@ Prompts: `weekly-stock-check`, `weekly-reorder-review`.
 
 ## Demo story (seeded data)
 
-- `SKU-DATES-007` Premium Dates: 5 in stock, 8 reserved by an **open**
+- `SKU-GAM-040` Nintendo Switch OLED: 5 in stock, 8 reserved by an **open**
   order → genuinely oversold. The server flags it; it never silently
   releases a paid order's reservation — a human decides.
-- `SKU-ALM-008` Almonds: 3 in stock, 6 reserved by a **cancelled** order →
-  reservation released, not oversold. Ask for the dashboard to see both.
-- `SKU-FLOUR-006` Wheat Flour: 0 in stock → out of stock, top of low-stock.
-- Every seed product has a barcode (`8901234567001`–`...008`) and a
-  preferred supplier; the seed PO `po_1001` (oil + sugar, ordered) is why
-  the reorder suggestions skip those two items.
+- `SKU-PHN-011` Xiaomi Redmi Note 13 Pro: 0 in stock, 6 reserved by a
+  **cancelled** order → reservation released, not oversold. Ask for the
+  dashboard to see both.
+- `SKU-WCH-019` Amazfit GTR 4: 0 in stock → out of stock, top of low-stock.
+- Every seed product has a barcode (`8901234567101`–`...140`), specs and
+  warranty in its description, and a preferred supplier; the seed PO
+  `po_1001` (SoundWave: Q30 headphones + Sony XM5, ordered) is why the
+  reorder suggestions skip the Q30. Sell price is on the product;
+  supplier cost is recorded per PO line.
 
 ## What Hamza must do (deploy + submit)
 
@@ -143,7 +160,8 @@ is unchanged.
    Drive link in NOTES.md): show it working, walk one tool end-to-end,
    explain one tenant-isolation decision, show one change you made.
 7. **Submit** once at https://forms.gle/u1m8F7UjDJxk3J9M6 before
-   **Sun 13 Dec 2026, 11:59 PM PKT** (form can be edited until then).
+   **Fri 11 Dec 2026** (deadline moved up from Sun 13 Dec; form can be
+   edited until then). Submit ONLY when Hamza says so.
    The form asks for the fork URL (`https://github.com/codewithhamza119/Learn-MCP`),
    the last step completed (`21`) and the live `/mcp` URL.
 

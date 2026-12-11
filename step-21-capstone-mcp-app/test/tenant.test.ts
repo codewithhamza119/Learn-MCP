@@ -41,11 +41,11 @@ describe("tenant isolation", () => {
     const a = await connectAs({ orgId: "org_a", orgName: "Company A", role: "manager" }, store);
     const b = await connectAs({ orgId: "org_b", orgName: "Company B", role: "manager" }, store);
 
-    await a.callTool({ name: "adjust_stock", arguments: { sku: "SKU-TEA-001", delta: -100, reason: "sale" } });
-    const teaA = await a.callTool({ name: "get_product", arguments: { sku: "SKU-TEA-001" } });
-    const teaB = await b.callTool({ name: "get_product", arguments: { sku: "SKU-TEA-001" } });
-    expect(structured<{ totalStock: number }>(teaA).totalStock).toBe(45);
-    expect(structured<{ totalStock: number }>(teaB).totalStock).toBe(145);
+    await a.callTool({ name: "adjust_stock", arguments: { sku: "SKU-ACC-028", delta: -50, reason: "sale" } });
+    const cableA = await a.callTool({ name: "get_product", arguments: { sku: "SKU-ACC-028" } });
+    const cableB = await b.callTool({ name: "get_product", arguments: { sku: "SKU-ACC-028" } });
+    expect(structured<{ totalStock: number }>(cableA).totalStock).toBe(10);
+    expect(structured<{ totalStock: number }>(cableB).totalStock).toBe(60);
   });
 
   it("suppliers and purchase orders are per-company too", async () => {
@@ -54,7 +54,7 @@ describe("tenant isolation", () => {
     const b = await connectAs({ orgId: "org_b", orgName: "Company B", role: "manager" }, store);
     const supA = await a.callTool({ name: "add_supplier", arguments: { name: "A-only Supplier", contact: "a@example.com", terms: "Net 30" } });
     const supId = structured<{ id: string }>(supA).id;
-    const poInB = await b.callTool({ name: "create_purchase_order", arguments: { supplier_id: supId, items: [{ sku: "SKU-TEA-001", qty: 1, unit_price: 1 }] } });
+    const poInB = await b.callTool({ name: "create_purchase_order", arguments: { supplier_id: supId, items: [{ sku: "SKU-LAP-001", qty: 1, unit_price: 1 }] } });
     expect((poInB as { isError?: boolean }).isError).toBe(true);
   });
 });

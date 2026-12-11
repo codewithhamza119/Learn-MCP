@@ -19,7 +19,7 @@ function render(): void {
       <p class="sub">Add or remove units. Stock can never go below zero — the server refuses that.</p>
       <form id="f">
         <label for="sku">SKU</label>
-        <input id="sku" name="sku" value="${esc(sku)}" placeholder="SKU-TEA-001" required />
+        <input id="sku" name="sku" value="${esc(sku)}" placeholder="SKU-LAP-001" required />
         <label for="delta">Change in units (+ add, − remove)</label>
         <input id="delta" name="delta" type="number" step="1" placeholder="+10 or -5" required />
         <label for="reason">Reason</label>
@@ -79,4 +79,10 @@ app.ontoolresult = (params) => {
   }
   render();
 };
+// Complete the MCP Apps handshake (ui/initialize). Without connect() the
+// host never learns the widget is ready and ChatGPT times the card out —
+// Claude tolerates a missing handshake, ChatGPT does not. Handlers are
+// registered first so no one-shot notification is missed. connect() also
+// enables callServerTool() (the Apply button) without a console warning.
+app.connect().catch((e) => console.warn("[stockroom] widget connect failed:", e));
 render();

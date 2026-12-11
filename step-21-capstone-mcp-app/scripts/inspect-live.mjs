@@ -1,0 +1,17 @@
+import { readFileSync } from "node:fs";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+const BASE = process.argv[2];
+const key = readFileSync(process.env.HOME + "/workspace/panaversity-hackathon/hidden-secrets/stockroom-manager-key.txt", "utf8").trim();
+const t = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } });
+const c = new Client({ name: "inspect", version: "1.0.0" }, { capabilities: {} });
+await c.connect(t);
+const dash = await c.callTool({ name: "get_dashboard", arguments: {} });
+console.log("DASHBOARD:", JSON.stringify(dash.structuredContent, null, 1));
+const prods = await c.callTool({ name: "list_products", arguments: { limit: 100 } });
+for (const p of prods.structuredContent.products) console.log(`PROD ${p.sku} | ${p.name} | ${p.category} | $${p.price} | stock ${p.totalStock} res ${p.reserved} avail ${p.available} | low=${p.isLow} over=${p.isOversold}`);
+const pos = await c.callTool({ name: "list_purchase_orders", arguments: {} });
+console.log("POs:", JSON.stringify(pos.structuredContent, null, 1));
+const sups = await c.callTool({ name: "list_suppliers", arguments: {} });
+console.log("SUPPLIERS:", JSON.stringify(sups.structuredContent, null, 1));
+await c.close();

@@ -3,7 +3,7 @@
 // Usage: node scripts/live-check-remote.mjs <base-url> <manager-key> [staff-key]
 // The manager/staff keys are read from argv (never printed, never logged).
 // Mutating checks run on seed products and restore them exactly, so the
-// seeded dashboard (8 products / 254 units / $1619.20) is unchanged after.
+// seeded dashboard (40 products / 441 units / $89,446.00) is unchanged after.
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
@@ -22,41 +22,41 @@ const health = await fetch(`${BASE}/health`).then((r) => r.json()).catch(() => n
 check("health endpoint", health?.ok === true, JSON.stringify(health));
 const client = await connect(MGR);
 const { tools } = await client.listTools();
-check("21 tools listed", tools.length === 21, `got ${tools.length}`);
+check("26 tools listed", tools.length === 26, `got ${tools.length}`);
 for (const n of ["get_dashboard", "lookup_by_barcode", "get_stock_history", "get_reorder_suggestions", "export_inventory_csv", "import_products_csv"]) {
   check(`tool present: ${n}`, tools.some((t) => t.name === n));
 }
 const dash = await client.callTool({ name: "get_dashboard", arguments: {} });
 const d = dash.structuredContent;
-check("dashboard KPIs", d.totalProducts === 8 && d.totalUnits === 254 && Math.abs(d.totalStockValue - 1619.2) < 0.01, `${d.totalProducts} products, ${d.totalUnits} units, $${d.totalStockValue}`);
-check("dashboard low/out/open", d.lowStockCount === 6 && d.outOfStockCount === 1 && d.openOrders === 1 && d.openPurchaseOrders === 1 && d.oversoldCount === 1, `low ${d.lowStockCount}, out ${d.outOfStockCount}, orders ${d.openOrders}, POs ${d.openPurchaseOrders}, oversold ${d.oversoldCount}`);
-check("dashboard valueByCategory", d.valueByCategory?.[0]?.category === "Grains" && Math.abs(d.valueByCategory[0].value - 775) < 0.01);
-check("dashboard topByValue", d.topByValue?.[0]?.sku === "SKU-RICE-002");
-const bc = await client.callTool({ name: "lookup_by_barcode", arguments: { barcode: "8901234567001" } });
-check("barcode lookup", bc.structuredContent.sku === "SKU-TEA-001");
+check("dashboard KPIs", d.totalProducts === 40 && d.totalUnits === 441 && Math.abs(d.totalStockValue - 89446) < 0.01, `${d.totalProducts} products, ${d.totalUnits} units, $${d.totalStockValue}`);
+check("dashboard low/out/open", d.lowStockCount === 8 && d.outOfStockCount === 2 && d.openOrders === 1 && d.openPurchaseOrders === 1 && d.oversoldCount === 1, `low ${d.lowStockCount}, out ${d.outOfStockCount}, orders ${d.openOrders}, POs ${d.openPurchaseOrders}, oversold ${d.oversoldCount}`);
+check("dashboard valueByCategory", d.valueByCategory?.[0]?.category === "Laptops" && Math.abs(d.valueByCategory[0].value - 26824) < 0.01);
+check("dashboard topByValue", d.topByValue?.[0]?.sku === "SKU-LAP-003");
+const bc = await client.callTool({ name: "lookup_by_barcode", arguments: { barcode: "8901234567101" } });
+check("barcode lookup", bc.structuredContent.sku === "SKU-LAP-001");
 const low = await client.callTool({ name: "get_low_stock", arguments: {} });
-check("low stock count", low.structuredContent.items.length === 6, low.structuredContent.items.map((i) => i.sku).join(","));
+check("low stock count", low.structuredContent.items.length === 8, low.structuredContent.items.map((i) => i.sku).join(","));
 const re = await client.callTool({ name: "get_reorder_suggestions", arguments: {} });
-check("reorder grand total", Math.abs(re.structuredContent.grandTotal - 858.4) < 0.01, `$${re.structuredContent.grandTotal}`);
-check("reorder skips open-PO items", !JSON.stringify(re.structuredContent).includes("SKU-OIL-003") && !JSON.stringify(re.structuredContent).includes("SKU-SUG-004"));
+check("reorder grand total", Math.abs(re.structuredContent.grandTotal - 17601) < 0.01, `$${re.structuredContent.grandTotal}`);
+check("reorder skips open-PO items", !JSON.stringify(re.structuredContent).includes("SKU-AUD-025"));
 const csv = await client.callTool({ name: "export_inventory_csv", arguments: {} });
-check("CSV export", csv.structuredContent.count === 8 && csv.structuredContent.csv.includes("SKU-TEA-001"));
+check("CSV export", csv.structuredContent.count === 40 && csv.structuredContent.csv.includes("SKU-LAP-001"));
 const hist0 = await client.callTool({ name: "get_stock_history", arguments: {} });
 check("history has seed movements only", Array.isArray(hist0.structuredContent.movements));
-const adj = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-OIL-003", delta: 20, reason: "purchase" } });
-check("adjust stock +20", adj.structuredContent.totalStock === 38);
-const hist1 = await client.callTool({ name: "get_stock_history", arguments: { sku: "SKU-OIL-003" } });
+const adj = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-AUD-023", delta: 20, reason: "purchase" } });
+check("adjust stock +20", adj.structuredContent.totalStock === 26);
+const hist1 = await client.callTool({ name: "get_stock_history", arguments: { sku: "SKU-AUD-023" } });
 check("history records the adjustment", hist1.structuredContent.movements[0]?.delta === 20);
-const over = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-SUG-004", delta: -999, reason: "sale" } });
+const over = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-ACC-028", delta: -999, reason: "sale" } });
 check("overdraw refused with isError", over.isError === true);
-const imp = await client.callTool({ name: "import_products_csv", arguments: { csv: "sku,name,category,price,min_quantity,unit,initial_stock\nSKU-OIL-003,Cooking Oil 1L,Pantry,3.8,25,bottle,5", dry_run: false, confirm: true } });
+const imp = await client.callTool({ name: "import_products_csv", arguments: { csv: "sku,name,category,price,min_quantity,unit,initial_stock\nSKU-AUD-023,Sony WH-1000XM5 Headphones,Audio,399,3,unit,5", dry_run: false, confirm: true } });
 check("CSV import applies (upsert)", imp.structuredContent.mode === "APPLIED" && imp.structuredContent.updated === 1);
-const got = await client.callTool({ name: "get_product", arguments: { sku: "SKU-OIL-003" } });
-check("imported stock readable", got.structuredContent.totalStock === 43);
-const rst = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-OIL-003", delta: -25, reason: "restore after live check" } });
-check("oil restored to 18", rst.structuredContent.totalStock === 18);
+const got = await client.callTool({ name: "get_product", arguments: { sku: "SKU-AUD-023" } });
+check("imported stock readable", got.structuredContent.totalStock === 31);
+const rst = await client.callTool({ name: "adjust_stock", arguments: { sku: "SKU-AUD-023", delta: -25, reason: "restore after live check" } });
+check("headphones restored to 6", rst.structuredContent.totalStock === 6);
 const dash2 = await client.callTool({ name: "get_dashboard", arguments: {} });
-check("dashboard restored", dash2.structuredContent.totalProducts === 8 && dash2.structuredContent.totalUnits === 254 && Math.abs(dash2.structuredContent.totalStockValue - 1619.2) < 0.01, `${dash2.structuredContent.totalProducts} products, ${dash2.structuredContent.totalUnits} units, $${dash2.structuredContent.totalStockValue}`);
+check("dashboard restored", dash2.structuredContent.totalProducts === 40 && dash2.structuredContent.totalUnits === 441 && Math.abs(dash2.structuredContent.totalStockValue - 89446) < 0.01, `${dash2.structuredContent.totalProducts} products, ${dash2.structuredContent.totalUnits} units, $${dash2.structuredContent.totalStockValue}`);
 const { resources } = await client.listResources();
 check("inventory.csv resource listed", resources.some((r) => r.uri === "stockroom://inventory.csv"));
 const res = await client.readResource({ uri: "stockroom://inventory.csv" });
@@ -66,14 +66,14 @@ if (STAFF) {
   const staff = await connect(STAFF);
   const denied = await staff.callTool({ name: "import_products_csv", arguments: { csv: "sku,name\nSKU-Z-001,X", dry_run: false, confirm: true } });
   check("staff import refused", denied.isError === true);
-  const staffOk = await staff.callTool({ name: "adjust_stock", arguments: { sku: "SKU-TEA-001", delta: -1, reason: "sale" } });
-  check("staff adjust works", staffOk.isError !== true && staffOk.structuredContent.totalStock === 144);
+  const staffOk = await staff.callTool({ name: "adjust_stock", arguments: { sku: "SKU-LAP-001", delta: -1, reason: "sale" } });
+  check("staff adjust works", staffOk.isError !== true && staffOk.structuredContent.totalStock === 5);
   await staff.close();
   const mgr2 = await connect(MGR);
-  const rstTea = await mgr2.callTool({ name: "adjust_stock", arguments: { sku: "SKU-TEA-001", delta: 1, reason: "restore after staff check" } });
-  check("tea restored to 145", rstTea.structuredContent.totalStock === 145);
+  const rstTea = await mgr2.callTool({ name: "adjust_stock", arguments: { sku: "SKU-LAP-001", delta: 1, reason: "restore after staff check" } });
+  check("macbook restored to 6", rstTea.structuredContent.totalStock === 6);
   const dash3 = await mgr2.callTool({ name: "get_dashboard", arguments: {} });
-  check("final dashboard 8/254/1619.2", dash3.structuredContent.totalProducts === 8 && dash3.structuredContent.totalUnits === 254 && Math.abs(dash3.structuredContent.totalStockValue - 1619.2) < 0.01);
+  check("final dashboard 40/441/89446", dash3.structuredContent.totalProducts === 40 && dash3.structuredContent.totalUnits === 441 && Math.abs(dash3.structuredContent.totalStockValue - 89446) < 0.01);
   await mgr2.close();
 }
 if (failures.length) { console.error(`\n${failures.length} FAILURES: ${failures.join(", ")}`); process.exit(1); }

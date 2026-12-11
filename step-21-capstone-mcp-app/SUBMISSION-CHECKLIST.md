@@ -109,7 +109,7 @@ until the App is allowlisted.
 - `bash scripts/check-architecture.sh`: 4/4 ok.
 - Live `wrangler dev` + real MCP client (`scripts/live-check.mjs`):
   **24/24 checks pass** (health, 21 tools, dashboard analytics
-  8 products / 254 units / $1,619.20, barcode, reorder $858.40,
+  40 products / 441 units / $89,446.00, barcode, reorder $17,601.00,
   CSV export/import, history, overdraw refused, staff refused import).
 - **Fresh-clone verification** (`~/tmp/fresh/learn-mcp`, clean `git clone`
   of the local repo + the step files as they will be pushed, following

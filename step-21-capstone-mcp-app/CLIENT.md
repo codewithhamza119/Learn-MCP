@@ -4,7 +4,7 @@
 
 Stockroom Inventory: an AI-native inventory & purchasing app that runs
 inside Claude and ChatGPT. Staff ask in plain words; the right screen
-appears in the chat. 21 tools, 4 interactive screens, multi-company
+appears in the chat. 26 tools, 4 interactive screens, multi-company
 isolation, purchase orders, low-stock alerts, oversell diagnosis —
 plus dashboard analytics, CSV import/export, stock audit log, barcode
 lookup, reorder suggestions and advanced search.
@@ -53,18 +53,18 @@ each line when it passes in Claude/ChatGPT.
 
 1. "Show me the inventory dashboard" → KPI cards + product table appear.
 2. "What's low on stock?" → low-stock list, lowest first, with reorder qtys.
-3. "Add 20 cooking oil, purchase received" → stock goes 18 → 38.
-4. "Remove 999 sugar" → refused, stock unchanged at 12.
-5. Create a PO with Karachi Wholesale Traders, receive it → stock rises;
+3. "Add 20 Sony headphones, purchase received" → stock goes 6 → 26.
+4. "Remove 999 USB-C cables" → refused, stock unchanged at 60.
+5. Create a PO with SoundWave Electronics, receive it → stock rises;
    receive it again → refused, stock unchanged.
 6. A second company's key sees none of the first company's products.
-7. "What is our most valuable stock?" → dashboard analytics: Grains on top,
-   Basmati Rice 5kg first by value ($775.00).
-8. "Scan barcode 8901234567001" → Green Tea 500g with live stock.
+7. "What is our most valuable stock?" → dashboard analytics: Laptops on top,
+   Dell XPS 14 first by value ($6,495.00).
+8. "Scan barcode 8901234567101" → MacBook Air M4 13-inch with live stock.
 9. "What should we reorder this week?" → grouped by supplier with an
-   estimated total ($858.40 on seed data); oil + sugar are NOT listed
+   estimated total ($17,601.00 on seed data); the Q30 headphones are NOT listed
    (already on open PO po_1001).
-10. "Export the inventory as CSV" → header + 8 product rows.
+10. "Export the inventory as CSV" → header + 40 product rows.
 11. Import a 2-row CSV (one new product, one price update) with a dry-run
     preview first, then confirm → new product created, price updated,
     bad rows reported.
