@@ -33,9 +33,40 @@ export type WidgetMap = Record<string, string>;
 const SERVER_NAME = "stockroom-inventory";
 const SERVER_VERSION = "1.0.0";
 
+/** Constant-time string equality: compares every byte and never returns
+ * early on content, so a wrong key reveals nothing about which bytes
+ * matched. Length is folded into the accumulator, never branched on. */
+function timingSafeEqual(a: string, b: string): boolean {
+  const aBytes = new TextEncoder().encode(a);
+  const bBytes = new TextEncoder().encode(b);
+  let diff = aBytes.length ^ bBytes.length;
+  const len = Math.max(aBytes.length, bBytes.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (aBytes[i % aBytes.length] ?? 0) ^ (bBytes[i % bBytes.length] ?? 0);
+  }
+  return diff === 0;
+}
+
+/**
+ * The API key the client presented: the Authorization Bearer header first,
+ * else the `?api_key=` query parameter. ChatGPT's custom MCP form has no
+ * Bearer/API-key field (OAuth or no auth only), so a client that cannot send
+ * the header may pass the same key as `?api_key=`. Only this exact
+ * parameter name is accepted; no other name is read. The key is never
+ * logged — only whether auth succeeded, in index.ts.
+ */
+export function extractApiKey(req: Request | undefined): string {
+  const fromHeader = req?.headers?.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+  if (fromHeader) return fromHeader;
+  try {
+    return new URL(req?.url ?? "").searchParams.get("api_key") ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function resolveOrg(req: Request | undefined, env: Env): OrgContext | null {
-  const headers = req?.headers;
-  const apiKey = headers?.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+  const apiKey = extractApiKey(req);
   // STOCKROOM_API_KEYS: JSON map key -> orgId (manager), or key -> {org, role}.
   // A key's role is fixed at issue time; staff keys can read and do daily
   // ops, manager keys can also add products/suppliers, create/receive POs
@@ -47,8 +78,15 @@ export function resolveOrg(req: Request | undefined, env: Env): OrgContext | nul
   } catch {
     keys = {};
   }
-  if (apiKey && keys[apiKey]) {
-    const entry = keys[apiKey];
+  // Constant-time lookup over every configured key: the total time does not
+  // depend on which bytes of the presented key matched.
+  let entry: string | { org: string; role?: string } | undefined;
+  if (apiKey) {
+    for (const candidate of Object.keys(keys)) {
+      if (timingSafeEqual(apiKey, candidate)) entry = keys[candidate];
+    }
+  }
+  if (entry !== undefined) {
     const orgId = typeof entry === "string" ? entry : entry.org;
     const role = typeof entry === "string" ? "manager" : entry.role === "staff" ? "staff" : "manager";
     return { orgId, orgName: orgId, role };
@@ -60,7 +98,7 @@ export function resolveOrg(req: Request | undefined, env: Env): OrgContext | nul
   // the role always comes from the key, never from a header.
   if (env.STOCKROOM_DEMO === "true" && !env.STOCKROOM_API_KEYS) {
     // Local dev / demo: no key configured yet — serve the demo org.
-    const roleHeader = headers?.get("x-stockroom-role") ?? "";
+    const roleHeader = req?.headers?.get("x-stockroom-role") ?? "";
     return { orgId: DEMO_ORG_ID, orgName: DEMO_ORG_NAME, role: roleHeader === "staff" ? "staff" : "manager" };
   }
   return null;

@@ -9,8 +9,10 @@
 //
 // Auth (v1, API-key per company): clients send
 //   Authorization: Bearer <company-api-key>
-// `STOCKROOM_API_KEYS` (Worker secret, JSON map key -> orgId, or key ->
-// {org, role}) lists the keys. With no keys configured, the demo org
+// or, for clients whose form cannot send a header (ChatGPT's custom MCP
+// form offers OAuth or no auth only), the same key as `?api_key=` on the
+// /mcp URL. `STOCKROOM_API_KEYS` (Worker secret, JSON map key -> orgId, or
+// key -> {org, role}) lists the keys. With no keys configured, the demo org
 // serves in manager role (local dev only); header `x-stockroom-role:
 // staff` switches the demo to the staff view.
 // Better Auth + D1 sign-in is the documented step-4 upgrade (see NOTES.md).
@@ -19,6 +21,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import {
   buildServer,
   createStore,
+  extractApiKey,
   resolveOrg,
   type Env,
 } from "./server.js";
@@ -71,13 +74,24 @@ export default {
         { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="stockroom"' } },
       );
     }
+    // First boot / first request for an org: create the Neon schema (idempotent
+    // DDL mirroring db/migrations/001 + 002) and the org row. No-op for the
+    // in-memory store, and cached per isolate inside NeonStore, so warm
+    // requests pay nothing. A failure here must not break the MCP handshake:
+    // log it and let the request through; the tool calls will surface the
+    // database error, and the next request retries.
+    try {
+      await createStore(env).ensureOrg(org);
+    } catch (e) {
+      console.log(JSON.stringify({ ts: new Date().toISOString(), event: "ensure_org_failed", org: org.orgId, error: e instanceof Error ? e.message : "unknown" }));
+    }
     // Structured log (one JSON line per request; no secrets, no payloads).
     // Read live with `npx wrangler tail`. See NOTES.md (step 17).
     const started = Date.now();
     try {
       const res = await handler.fetch(request, {
         authInfo: {
-          token: request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "demo",
+          token: extractApiKey(request) || "demo",
           clientId: org.orgId,
           scopes: [org.role],
           extra: { orgId: org.orgId, orgName: org.orgName, role: org.role, databaseUrl: env.DATABASE_URL ?? "" },

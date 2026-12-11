@@ -38,7 +38,7 @@ bash scripts/check-architecture.sh
 
 ```
 Client (Claude/ChatGPT)
-  → GET/POST /mcp  (fetch wrapper: resolveOrg from Authorization header)
+  → GET/POST /mcp  (fetch wrapper: resolveOrg from Authorization header, or `?api_key=` for clients that cannot send a header — ChatGPT)
   → createMcpHandler factory → buildServer(org, store, widgets)
   → tool handler (Zod input → needManager? → store method, org-scoped)
   → { text, structuredContent } → model + widget (ui://)
