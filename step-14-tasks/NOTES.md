@@ -2,7 +2,7 @@ https://learn-mcp-step-14.codewithhamza119.workers.dev/mcp
 
 # NOTES.md — Step 14: Tasks
 
-**Live MCP URL:** `https://learn-mcp-step-14.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live create → input_required → tasks/get → approve → completed verified, mode `fallback-runner`)
+**Live MCP URL:** `https://learn-mcp-step-14.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; 13 Dec 2026 ko Workflow binding live ho gayi — live task asal Workflow se completed verified)
 
 ## Kya banaya
 
@@ -15,9 +15,9 @@ https://learn-mcp-step-14.codewithhamza119.workers.dev/mcp
 
 ## Sachai — live binding + client support
 
-- **Binding deploy baqi hai:** ye deploy Workers Scripts API helper se hua hai jo sirf plain-text bindings bhejta hai, is liye live worker mein asal binding NAHI hai. Code aur `wrangler.jsonc` mein binding/migration/queue/DLQ sab declare hai; `wrangler deploy` chalane se asal binding attach hogi. Tab tak runtime fallback chalta hai aur har result + `/health` mode sachai se batata hai.
+- **Binding live hai (13 Dec 2026):** Workflow asal mein bound hai, `/health` `workflow: "bound"` batata hai, aur live task asal Workflow se `completed` verified hua — task ID ab Workflow instance se juda hai.
 
-- Fallback runner wohi step logic chalata hai; handle self-describing hai taake `tasks/get` isolate badalne par bhi jawab de. Asal Workflow mein task ID = Workflow instance ID hoga.
+- Code mein fallback runner ab bhi hai (local/test ke liye; handle self-describing hai taake `tasks/get` isolate badalne par bhi jawab de), lekin live deploy asal Workflow use karta hai. Mode sachai se bataya jata hai.
 - Tasks extension ka client support abhi roll out ho raha hai — live Claude/ChatGPT check pending hai; fallback tools har client mein kaam karte hain.
 
 ## Tests

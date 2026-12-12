@@ -3,9 +3,10 @@ https://learn-mcp-step-02.codewithhamza119.workers.dev/mcp
 # Step 02 — Designing Good Tools: notes
 
 Deployed 12 Dec 2026 to Cloudflare Workers (script `learn-mcp-step-02`,
-deployment `d08c426c6dcb4be48f038c60ae39f6b8`, compatibility_date
-2026-12-12). Verified live by curl: `/health` 200, MCP `tools/list`
-returns the four notes tools, and a live `create_note` call saved a note.
+compatibility_date 2026-12-12); KV binding attached 13 Dec 2026.
+Verified live by curl: `/health` 200 with `{"storage":"kv"}`, MCP
+`tools/list` returns the four notes tools, and a live `create_note`
+call saved a note that the next request could list.
 
 ## What I built
 
@@ -29,18 +30,16 @@ A notes toolset for Stockroom sales reps — `list_notes`, `get_note`,
 
 ## Storage — the honest part
 
-Notes are designed for Workers KV: `wrangler.jsonc` declares the `NOTES`
-binding and `KvNoteStore` stores each note under `note:<id>`, so every
-copy of the Worker reads the same data. **The live deploy does not have
-the KV namespace attached yet** (the namespace still needs creating and
-its id pasting into `wrangler.jsonc`), so the deployed server runs on
-the in-memory fallback and `/health` says so:
-`{"storage":"memory-fallback"}`. This is visible live: a note created
-by one request was not listed by the next request, because a different
-isolate answered — exactly the statelessness lesson of this step.
-To finish: `npx wrangler kv namespace create learn-mcp-step-02-notes`,
-paste the id into `wrangler.jsonc`, redeploy with `npm run deploy`.
-The KV code path itself is covered by a test with a fake KV.
+Notes live in Workers KV: `wrangler.jsonc` declares the `NOTES` binding
+and `KvNoteStore` stores each note under `note:<id>`, so every copy of
+the Worker reads the same data. **The KV namespace is created and bound
+on the live deploy (13 Dec 2026)** and `/health` reports
+`{"storage":"kv"}` — notes now persist across isolates and requests.
+Before the binding was attached the deploy ran on an in-memory store
+and a note created by one request was not listed by the next, because
+a different isolate answered — exactly the statelessness lesson of
+this step, and why the binding matters.
+The KV code path is also covered by a test with a fake KV.
 
 ## Tests
 
@@ -52,7 +51,6 @@ instances, `/health` storage reporting. `npm run typecheck` clean.
 
 ## Pending (not done, not claimed)
 
-- KV namespace creation + binding on the live deploy (above).
 - Works-in-claude.ai/Claude Desktop and ChatGPT checks, and the
   `claude.png` / `chatgpt.png` screenshots showing the model choosing
   the right notes tool: **pending** — they need the account holder in a
@@ -65,5 +63,5 @@ instances, `/health` storage reporting. `npm run typecheck` clean.
 ## Reflection
 
 I learned that a tool's name, description and schema are the whole interface — the model never sees my code, so every vague word becomes a wrong call.
-The hard part was storage: my live note vanished between requests because the KV binding was not attached, and seeing that failure taught me the stateless lesson better than reading it.
-Next I will learn resources and prompts, and finish the KV binding so the notes survive between isolates.
+The hard part was storage: before the KV binding was attached my live note vanished between requests, and seeing that failure taught me the stateless lesson better than reading it; with KV bound (13 Dec) the notes now survive between isolates.
+Next I will learn resources and prompts.

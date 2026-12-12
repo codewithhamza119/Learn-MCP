@@ -2,7 +2,7 @@ https://learn-mcp-step-13.codewithhamza119.workers.dev/mcp
 
 # NOTES.md — Step 13: Cloudflare Workflows
 
-**Live MCP URL:** `https://learn-mcp-step-13.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live start → awaiting_approval → approve → published verified, mode `fallback-runner`)
+**Live MCP URL:** `https://learn-mcp-step-13.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; 13 Dec 2026 ko Workflow binding live ho gayi — live run asal Workflow se complete verified)
 
 ## Kya banaya
 
@@ -14,9 +14,9 @@ https://learn-mcp-step-13.codewithhamza119.workers.dev/mcp
 
 ## Sachai — live binding
 
-- **Binding deploy baqi hai:** ye deploy Workers Scripts API helper se hua hai jo sirf plain-text bindings bhejta hai, is liye live worker mein asal binding NAHI hai. Code aur `wrangler.jsonc` mein binding/migration/queue/DLQ sab declare hai; `wrangler deploy` chalane se asal binding attach hogi. Tab tak runtime fallback chalta hai aur har result + `/health` mode sachai se batata hai.
+- **Binding live hai (13 Dec 2026):** `REPORT_WORKFLOW` asal Cloudflare Workflow bound hai, `/health` `workflow: "bound"` batata hai, aur live run asal Workflow se complete verified hua — steps ab durable hain, crash/redeploy par resume hote hain.
 
-- Fallback runner wohi step logic chalata hai (`runReportLogic` shared function — `WorkflowEntrypoint` ko Workers mein manually construct nahi kiya ja sakta, ye live test mein seekha). Fallback handle self-describing hai taake approve isolate badalne par bhi chale; asal Workflow mein instance ID platform deta hai aur steps durable hote hain (crash par resume), fallback mein ye guarantee nahi.
+- Code mein fallback runner ab bhi hai (local/test ke liye, wohi `runReportLogic` shared function — `WorkflowEntrypoint` ko Workers mein manually construct nahi kiya ja sakta, ye live test mein seekha), lekin live deploy asal Workflow use karta hai jahan instance ID platform deta hai. Mode har result + `/health` mein sachai se bataya jata hai.
 
 ## Tests
 
@@ -33,4 +33,4 @@ https://learn-mcp-step-13.codewithhamza119.workers.dev/mcp
 
 - Seekha: Workflow aik job hai jis ke steps, waits aur status hain; queue bohat se independent kaamon ke liye hai — ye farq ab saaf hai.
 - Mushkil: approval ke waqt ki authority par bharosa nahi karna, publish ke waqt dobara check karna.
-- Agla: asal Workflow binding attach karke durable resume (redeploy ke baad) live test karna.
+- Agla: asal Workflow live hai (13 Dec) aur live run complete verified hai; ab approval wait ke darmiyan redeploy karke durable resume live test karna.

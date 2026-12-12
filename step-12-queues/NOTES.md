@@ -2,7 +2,7 @@ https://learn-mcp-step-12.codewithhamza119.workers.dev/mcp
 
 # NOTES.md — Step 12: Queues
 
-**Live MCP URL:** `https://learn-mcp-step-12.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; `/health` + live import + status verified, mode `fallback-inline`)
+**Live MCP URL:** `https://learn-mcp-step-12.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; 13 Dec 2026 ko Queue + DLQ binding live ho gayi — `/health` + live import queue mode se done verified)
 
 ## Kya banaya
 
@@ -14,9 +14,9 @@ https://learn-mcp-step-12.codewithhamza119.workers.dev/mcp
 
 ## Sachai — live binding
 
-- **Binding deploy baqi hai:** ye deploy Workers Scripts API helper se hua hai jo sirf plain-text bindings bhejta hai, is liye live worker mein asal binding NAHI hai. Code aur `wrangler.jsonc` mein binding/migration/queue/DLQ sab declare hai; `wrangler deploy` chalane se asal binding attach hogi. Tab tak runtime fallback chalta hai aur har result + `/health` mode sachai se batata hai.
+- **Binding live hai (13 Dec 2026):** asal Queue `learn-mcp-step-12-order-imports` aur dead-letter queue `learn-mcp-step-12-order-imports-dlq` dono bound hain; `/health` `queue: "bound"` batata hai. Live import queue mode se chala aur status `done` verified hua — ab import inline fallback se nahi, asal queue consumer se process hota hai.
 
-- Fallback mein wohi consumer logic inline chalti hai aur result mein `mode: "fallback-inline"` aata hai. Import handle self-describing hai (summary handle mein) taake status isolate badalne par bhi mile — asal queue/Neon mein ye record `imports` table se aayega.
+- Code mein inline fallback ab bhi hai (local/test ke liye, result mein `mode: "fallback-inline"`), lekin live deploy asal queue use karta hai aur mode sachai se bataya jata hai. Import status ka record ab bhi self-describing handle se milta hai; production mein ye record Neon `imports` table se aayega.
 
 ## File uploads (looking ahead)
 
@@ -37,4 +37,4 @@ Abhi CSV tool call ke text mein aati hai, model context se guzarti hai, is liye 
 
 - Seekha: queue at-least-once hai, is liye har write idempotent hona lazmi hai — key design hi asal kaam hai.
 - Mushkil: authority ko enqueue time par nahi, write time par check karna; consumer mein dobara membership check lagaya.
-- Agla: asal queue + DLQ `wrangler deploy` se attach karke retry/DLQ behaviour live dekhna.
+- Agla: asal queue + DLQ live hain (13 Dec) aur live import done verified hai; ab jaan boojh kar fail honay walay batch ka retry/DLQ behaviour live dekhna.

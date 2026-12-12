@@ -3,7 +3,7 @@ https://learn-mcp-step-07.codewithhamza119.workers.dev/mcp
 # NOTES.md — Step 07: Multi-Tenant MCP Servers and Databases
 
 **Live MCP URL:** https://learn-mcp-step-07.codewithhamza119.workers.dev/mcp
-(deployed 12 Dec 2026 as Worker `learn-mcp-step-07`; `/health`, tools/list and live `whoami` for both tiers — Acme shared, Globex enterprise — verified by curl.)
+(deployed 12 Dec 2026 as Worker `learn-mcp-step-07`; `/health`, tools/list and live `whoami` for both tiers — Acme shared, Globex enterprise — verified by curl. Update 13 Dec 2026: `SETTINGS_KV` is bound; Neon/Hyperdrive are still not provisioned — see Pending.)
 
 ## What is actually built and live
 
@@ -36,8 +36,10 @@ https://learn-mcp-step-07.codewithhamza119.workers.dev/mcp
 - The dedicated enterprise Neon database and both Hyperdrive configs are
   **declared with placeholder ids, not provisioned**; the deployed demo
   routes both tiers to the in-memory dataset (still org-scoped in code) and
-  `whoami` says so. Settings KV namespace likewise not provisioned yet
-  (in-memory cache with the same key shape).
+  `whoami` says so. That part is unchanged and still a demo.
+- Company settings are live in KV: `SETTINGS_KV` was bound on 13 Dec
+  2026, so settings persist in Workers KV under `org:<orgId>:settings`
+  across isolates (no longer just an in-memory cache).
 - Per-company SSO (optional in the README) is pending the Better Auth
   sign-in from step 04.
 - Screenshots (`claude.png`, `chatgpt.png`): **pending** — not taken yet; they must show this step working in Claude and ChatGPT. I will not claim them until the files exist in this folder.

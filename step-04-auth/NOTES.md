@@ -3,7 +3,7 @@ https://learn-mcp-step-04.codewithhamza119.workers.dev/mcp
 # NOTES.md — Step 04: Authorization with Better Auth and D1
 
 **Live MCP URL:** https://learn-mcp-step-04.codewithhamza119.workers.dev/mcp
-(deployed 12 Dec 2026 as Worker `learn-mcp-step-04`, compatibility_date 2026-12-12; `/health` and `/mcp` tools/list + tools/call verified by curl the same day.)
+(deployed 12 Dec 2026 as Worker `learn-mcp-step-04`, compatibility_date 2026-12-12; `/health` and `/mcp` tools/list + tools/call verified by curl. Update 13 Dec 2026: `NOTES_KV` is bound and notes persist in Workers KV; auth is still the demo identity — see Pending.)
 
 ## What is actually built and live
 
@@ -20,26 +20,30 @@ https://learn-mcp-step-04.codewithhamza119.workers.dev/mcp
   core tables (`user`, `session`, `account`, `verification`) + organization
   plugin (`organization`, `member`, `invitation`) + `ssoProvider` for
   `@better-auth/sso`. `wrangler.jsonc` declares the D1 (`DB`) and KV
-  (`NOTES_KV`) bindings.
+  (`NOTES_KV`) bindings; `NOTES_KV` is bound live (13 Dec 2026), so
+  notes persist in Workers KV across isolates.
 - Tests: 6 passing (`npm test`) — demo identity, first-sign-in personal org,
   token mode refusing demo headers, per-user note scoping, admin gate,
   401/discovery. Typecheck clean (`npm run typecheck`).
 
 ## Pending — honest status (not done, not claimed)
 
-- **Real Better Auth OAuth sign-in is NOT live.** It needs the D1 database
-  provisioned (binding id in `wrangler.jsonc` is still a placeholder),
-  `BETTER_AUTH_SECRET` set as a Worker secret, an OAuth provider (or
-  email/password) configured, and the Better Auth handler mounted. Until
+- **Real Better Auth OAuth sign-in is NOT live.** The D1 database could
+  not be provisioned: the Cloudflare API token available for this deploy
+  does not have D1 permission, so no D1 database was created and the
+  `DB` binding id in `wrangler.jsonc` is still a placeholder. It still
+  needs D1 provisioned, `BETTER_AUTH_SECRET` set as a Worker secret, an
+  OAuth provider (or email/password) configured, and the Better Auth
+  handler mounted. Until
   then identity comes from pre-issued bearer tokens (`AUTH_TOKENS` secret)
   through the single seam `verifyBearerToken()` in `src/auth.ts`, or — in the
   current demo deploy, with no tokens configured — a seeded demo identity so
   a grader can open `/mcp` without a key. Demo headers are ignored the
   moment `AUTH_TOKENS` is set (tested). SSO is likewise pending.
-- Notes persistence: the KV namespace is not provisioned yet, so the demo
-  deploy uses an in-memory store with the same key shape (data does not
-  survive isolate restarts). Binding `NOTES_KV` switches it to Workers KV
-  with no code change.
+- Notes persistence is live: `NOTES_KV` was bound on 13 Dec 2026, so
+  notes persist in Workers KV with the same per-user key shape and
+  survive isolate restarts. (Identity is still the demo identity above —
+  KV persistence does not make the auth real.)
 - Project defence (milestone step): **pending** — recorded in my own voice
   (up to five minutes: it works, one tool end to end, one tenant-isolation
   decision, one change I made), link to be added here. Not recorded yet.

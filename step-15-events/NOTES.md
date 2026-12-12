@@ -2,7 +2,7 @@ https://learn-mcp-step-15.codewithhamza119.workers.dev/mcp
 
 # NOTES.md — Step 15: Events
 
-**Live MCP URL:** `https://learn-mcp-step-15.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live `create_order` → `order.created` verified, mode `fallback-inline`)
+**Live MCP URL:** `https://learn-mcp-step-15.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; 13 Dec 2026 ko events Queue + Durable Objects binding live ho gayi — live `create_order` → `order.created`, `deliveryMode: "queue"` verified)
 
 ## Kya banaya
 
@@ -19,9 +19,9 @@ Events extension naya hai aur client support partial/roll-out mein hai (MCP clie
 
 ## Sachai — live binding
 
-- **Binding deploy baqi hai:** ye deploy Workers Scripts API helper se hua hai jo sirf plain-text bindings bhejta hai, is liye live worker mein asal binding NAHI hai. Code aur `wrangler.jsonc` mein binding/migration/queue/DLQ sab declare hai; `wrangler deploy` chalane se asal binding attach hogi. Tab tak runtime fallback chalta hai aur har result + `/health` mode sachai se batata hai.
+- **Binding live hai (13 Dec 2026):** events asal Queue se jate hain aur `UserState` Durable Object bound hai; `/health` `events: "queue"` + `durableObjects: "bound"` batata hai, aur live event ki `deliveryMode: "queue"` verified hui — ab delivery inline fallback se nahi hoti.
 
-- Fallback mein subscriptions/event log isolate memory mein hain aur delivery inline hoti hai; isolate badalne par purane events/subscriptions kho sakte hain. Asal DO + Queue attach hone par ye durable honge.
+- Subscriptions DO mein durable hain aur events queue se deliver hote hain. Code mein inline fallback ab bhi hai (local/test ke liye) aur mode har result + `/health` mein sachai se bataya jata hai.
 
 ## Tests
 
@@ -40,4 +40,4 @@ Events extension naya hai aur client support partial/roll-out mein hai (MCP clie
 
 - Seekha: event design mein payload chhota aur ID-based rakhna, aur dedupe ko pehle din se sochna.
 - Mushkil: extension support partial hone par bhi feature ko fallback se har client tak pohanchana.
-- Agla: asal DO + Queue attach karke push delivery aur subscription persistence live verify karna.
+- Agla: asal DO + Queue live hain (13 Dec) aur queue delivery verified hai; ab asal client mein push delivery live check karna.

@@ -2,7 +2,7 @@ https://learn-mcp-step-20.codewithhamza119.workers.dev/mcp
 
 # NOTES.md — Step 20: Billing and Distribution
 
-**Live MCP URL:** `https://learn-mcp-step-20.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live `get_my_plan` + checkout fallback verified)
+**Live MCP URL:** `https://learn-mcp-step-20.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; 13 Dec 2026 ko `UsageCounter` Durable Object binding live ho gayi — `/health` `usageCounter: "bound"`; Stripe ab bhi not-configured, checkout fallback verified)
 
 ## Kya banaya
 
@@ -21,9 +21,9 @@ https://learn-mcp-step-20.codewithhamza119.workers.dev/mcp
 
 ## Sachai — live binding
 
-- **Binding deploy baqi hai:** ye deploy Workers Scripts API helper se hua hai jo sirf plain-text bindings bhejta hai, is liye live worker mein asal binding NAHI hai. Code aur `wrangler.jsonc` mein binding/migration/queue/DLQ sab declare hai; `wrangler deploy` chalane se asal binding attach hogi. Tab tak runtime fallback chalta hai aur har result + `/health` mode sachai se batata hai.
+- **Binding live hai (13 Dec 2026):** `UsageCounter` Durable Object asal mein bound hai aur `/health` `usageCounter: "bound"` batata hai — usage counting ab durable aur strongly consistent hai. Stripe is se alag hai: wo ab bhi not-configured hai (upar wali sachai waisi ki waisi).
 
-- Fallback usage counter isolate memory mein hai; isolate badalne par count reset ho sakta hai. Asal DO attach hone par counting durable aur strongly consistent hogi — concurrent calls limit se aage nahi ja sakengi.
+- Code mein in-memory fallback counter ab bhi hai (local/test ke liye), lekin live deploy asal DO use karta hai — isolate badalne par count reset nahi hota aur concurrent calls limit se aage nahi ja sakti. Mode sachai se bataya jata hai.
 
 ## Tests
 

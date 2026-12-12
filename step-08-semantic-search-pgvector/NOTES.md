@@ -3,7 +3,7 @@ https://learn-mcp-step-08.codewithhamza119.workers.dev/mcp
 # NOTES.md — Step 08: Search by Meaning with pgvector
 
 **Live MCP URL:** https://learn-mcp-step-08.codewithhamza119.workers.dev/mcp
-(deployed 12 Dec 2026 as Worker `learn-mcp-step-08`; `/health`, tools/list, a cited policy answer, an abstention, and `find_products` for "keeping vaccines cold" verified by curl.)
+(deployed 12 Dec 2026 as Worker `learn-mcp-step-08`; `/health`, tools/list, a cited policy answer, an abstention, and `find_products` for "keeping vaccines cold" verified by curl. Update 13 Dec 2026: Workers AI is bound and live embeddings are real bge-m3 — `/health` reports `"embeddings":"workers-ai-bge-m3"`. The pgvector migration is still not applied on Neon — see Pending.)
 
 ## What is actually built and live
 
@@ -21,14 +21,18 @@ https://learn-mcp-step-08.codewithhamza119.workers.dev/mcp
   embeds and replaces the caller's company's document version.
 - `evals/retrieval.json`: 12 questions (6 per company, 5 answerable + 1
   abstain each). `npm run eval:retrieval` exits non-zero on any regression.
-- Workers AI binding (`AI`) declared in `wrangler.jsonc`; code embeds via
-  `@cf/baai/bge-m3` when bound (`src/embed.ts`).
+- Workers AI binding (`AI`) declared in `wrangler.jsonc` and **bound
+  live since 13 Dec 2026**: the deployed Worker embeds via
+  `@cf/baai/bge-m3` (`src/embed.ts`) and `/health` reports
+  `"embeddings":"workers-ai-bge-m3"`.
 
 ## Measured retrieval results (12 Dec 2026)
 
 - Embedder for this measured run: **deterministic fallback** (hashed-token,
-  1024 dims, synonym expansion) — the AI binding is not bound in the current
-  deploy, so no bge-m3 numbers are claimed.
+  1024 dims, synonym expansion), measured before the AI binding was
+  attached. The live deploy now embeds with real bge-m3 (13 Dec 2026),
+  but the eval has not been re-run against bge-m3 yet, so these numbers
+  are still the fallback numbers — no bge-m3 eval numbers are claimed.
 - Threshold chosen: **0.18** cosine similarity. Answerable questions scored
   0.308–0.714 for the expected passage; the two unanswerable questions
   peaked at 0.068 and 0.064 — a wide margin either side of 0.18.
@@ -39,13 +43,13 @@ https://learn-mcp-step-08.codewithhamza119.workers.dev/mcp
 
 ## Pending — honest status (not done, not claimed)
 
-- pgvector migration not yet applied to a Neon branch (`step-08`) and
-  `npm run embed` has not loaded passages into Neon (it refuses with a clear
-  message until `DATABASE_URL` + Workers AI credentials exist). The deployed
-  Worker searches the in-memory passages with the deterministic fallback
-  embedder and states `embeddingSource` in every answer. Remaining: apply
-  migrations, bind `AI`, load with real bge-m3 embeddings, re-run the eval
-  against pgvector and record those numbers here.
+- pgvector migration **still not applied to Neon** and `npm run embed`
+  has not loaded passages into Neon. The deployed Worker searches the
+  in-memory passages, now embedded live with real Workers AI bge-m3
+  (`AI` bound 13 Dec 2026; `embeddingSource` stated in every answer).
+  Remaining: apply the migration on a Neon branch (`step-08`), load the
+  passages into pgvector, re-run the eval against pgvector + bge-m3 and
+  record those numbers here.
 - Project defence (milestone step): **pending** — recorded in my own voice
   (it works, one tool end to end, one tenant-isolation decision, one change
   I made), link to be added here. Not recorded yet.
@@ -57,4 +61,4 @@ https://learn-mcp-step-08.codewithhamza119.workers.dev/mcp
 
 What I learned: a search tool that can abstain is more trustworthy than one that always answers — the threshold and the retrieval question set are what make "cite or abstain" measurable instead of a slogan.
 What was hard: choosing a threshold with evidence; the eval showed answerable and unanswerable questions far apart, which made 0.18 an easy, defensible line.
-What I will learn next on my own: bind Workers AI, load real bge-m3 embeddings into pgvector on Neon, and compare the measured eval against the deterministic fallback.
+What I will learn next on my own: Workers AI bge-m3 is now bound live; next load real bge-m3 embeddings into pgvector on Neon and compare the measured eval against the deterministic fallback.
