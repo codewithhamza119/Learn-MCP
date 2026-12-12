@@ -4,6 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
+  // Task registry: tasks/get can land on a different isolate than create,
+  // so task records persist in KV (provisioned 2026-12-13).
+  "kv_namespaces": [{ "binding": "STATUS_KV", "id": "dba5eebf6c9c447696527b2cd84d15a3" }],
   "workflows": [
     {
       "name": "learn-mcp-step-14-sales-report",

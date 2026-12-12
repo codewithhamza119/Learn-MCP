@@ -4,6 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
+  // Import status/orders registry: the queue consumer runs on a different
+  // isolate than fetch, so records persist in KV (provisioned 2026-12-13).
+  "kv_namespaces": [{ "binding": "STATUS_KV", "id": "ddc94fd90c8f422886a7828232ae29d8" }],
   "queues": {
     "producers": [
       {

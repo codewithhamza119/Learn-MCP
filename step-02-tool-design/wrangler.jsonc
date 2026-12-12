@@ -4,11 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
-  // Create the namespace once, then paste its id here:
-  //   npx wrangler kv namespace create learn-mcp-step-02-notes
-  // Until a real id is set, a deploy without this binding runs on the
-  // in-memory fallback and /health reports storage: "memory-fallback".
+  // KV namespace learn-mcp-step-02-notes, provisioned 2026-12-13.
+  // /health reports storage: "kv" when this binding is attached.
   "kv_namespaces": [
-    { "binding": "NOTES", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+    { "binding": "NOTES", "id": "1f0bea63caef4cc992aed0ad9e2cf089" }
   ]
 }

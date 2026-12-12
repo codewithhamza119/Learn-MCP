@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
+  // Event log registry: fetch and queue consumer run on different isolates,
+  // so recent events persist in KV (provisioned 2026-12-13). Subscriptions
+  // live in the USER_STATE Durable Object.
+  "kv_namespaces": [{ "binding": "STATUS_KV", "id": "6ef694147e584d46b3057732cd056f91" }],
   "durable_objects": {
     "bindings": [
       {

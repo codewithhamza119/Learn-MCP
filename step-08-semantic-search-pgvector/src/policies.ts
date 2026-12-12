@@ -85,14 +85,34 @@ for (const orgId of ["org_acme", "org_globex"]) {
 
 export interface SearchHit { document: string; line: number; text: string; similarity: number }
 
+// Stored seed embeddings are deterministic-fallback vectors. When Workers AI
+// is bound the query vector comes from bge-m3, so candidates must be embedded
+// with the SAME model or cosine similarity is meaningless (measured live
+// 2026-12-13: bestSimilarity 0.022, everything abstained). Cache per isolate.
+const aiVectorCache = new Map<string, number[]>();
+async function candidateVectors(texts: string[], ai?: AIBinding): Promise<number[][] | null> {
+  if (!ai) return null;
+  const missing = texts.filter((t) => !aiVectorCache.has(t));
+  if (missing.length > 0) {
+    const out = await ai.run("@cf/baai/bge-m3", { text: missing });
+    missing.forEach((t, i) => {
+      const v = out.data[i];
+      const norm = Math.sqrt(v.reduce((s, x) => s + x * x, 0)) || 1;
+      aiVectorCache.set(t, v.map((x) => x / norm));
+    });
+  }
+  return texts.map((t) => aiVectorCache.get(t)!);
+}
+
 /** Cite-or-abstain policy search, scoped to the caller's company BEFORE
  *  ranking — another company's passages are never candidates. */
 export async function searchPolicy(identity: Identity, question: string, ai?: AIBinding): Promise<unknown> {
   if (!question.trim() || question.length > 500) throw new ToolError("Ask a question up to 500 characters.");
   const { vector, source } = await embed(question, ai);
-  const ranked = passages
-    .filter((p) => p.orgId === identity.orgId)
-    .map((p) => ({ document: p.document, line: p.line, text: p.text, similarity: Math.round(cosine(vector, p.embedding) * 1000) / 1000 }))
+  const candidates = passages.filter((p) => p.orgId === identity.orgId);
+  const aiVecs = await candidateVectors(candidates.map((p) => p.text), ai);
+  const ranked = candidates
+    .map((p, i) => ({ document: p.document, line: p.line, text: p.text, similarity: Math.round(cosine(vector, aiVecs ? aiVecs[i] : p.embedding) * 1000) / 1000 }))
     .sort((a, b) => b.similarity - a.similarity);
   const hits = ranked.filter((h) => h.similarity >= SIMILARITY_THRESHOLD).slice(0, 3);
   if (hits.length === 0) {
@@ -107,9 +127,10 @@ export async function searchPolicy(identity: Identity, question: string, ai?: AI
 export async function findProducts(identity: Identity, query: string, ai?: AIBinding): Promise<unknown> {
   if (!query.trim() || query.length > 500) throw new ToolError("Describe what you need, up to 500 characters.");
   const { vector, source } = await embed(query, ai);
-  const ranked = productDocs
-    .filter((p) => p.orgId === identity.orgId)
-    .map((p) => ({ productId: p.productId, name: p.name, description: p.description, similarity: Math.round(cosine(vector, p.embedding) * 1000) / 1000 }))
+  const candidates = productDocs.filter((p) => p.orgId === identity.orgId);
+  const aiVecs = await candidateVectors(candidates.map((p) => `${p.name}. ${p.description}`), ai);
+  const ranked = candidates
+    .map((p, i) => ({ productId: p.productId, name: p.name, description: p.description, similarity: Math.round(cosine(vector, aiVecs ? aiVecs[i] : p.embedding) * 1000) / 1000 }))
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, 3);
   return { orgId: identity.orgId, embeddingSource: source, products: ranked };

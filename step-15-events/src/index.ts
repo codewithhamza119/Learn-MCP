@@ -79,9 +79,29 @@ function subKey(ctx: Ctx): string {
   return `${ctx.orgId}:${ctx.userId}`;
 }
 
-async function setSubscription(ctx: Ctx, types: string[]): Promise<string[]> {
+interface StatusKv { get(k: string): Promise<string | null>; put(k: string, v: string): Promise<void> }
+function statusKv(env?: Env): StatusKv | undefined { return env?.STATUS_KV as StatusKv | undefined; }
+
+interface DoStub { fetch(r: Request): Promise<Response> }
+function userStub(ctx: Ctx, env?: Env): DoStub | null {
+  const ns = env?.USER_STATE as { idFromName(n: string): unknown; get(id: unknown): DoStub } | undefined;
+  return ns && typeof ns.idFromName === "function" ? ns.get(ns.idFromName(subKey(ctx))) : null;
+}
+async function doSubscriptions(ctx: Ctx, env: Env | undefined, types?: string[]): Promise<string[] | null> {
+  const stub = userStub(ctx, env);
+  if (!stub) return null;
+  const res = await stub.fetch(new Request("https://do/subscriptions", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(types ? { action: "set", types } : {}),
+  }));
+  const body = (await res.json()) as { types?: string[] };
+  return body.types ?? [];
+}
+
+async function setSubscription(ctx: Ctx, types: string[], env?: Env): Promise<string[]> {
   const valid = types.filter((t) => t === "order.created" || t === "sales.threshold_reached");
   subscriptions.set(subKey(ctx), new Set(valid));
+  await doSubscriptions(ctx, env, valid); // Durable Object is the bound store
   return valid;
 }
 
@@ -101,6 +121,13 @@ interface QueueProducer { send(body: DomainEvent): Promise<void> }
 
 async function emit(event: DomainEvent, env: Env): Promise<"queue" | "fallback-inline"> {
   eventLog.push(event);
+  const kv = statusKv(env);
+  if (kv) {
+    const key = `org:${event.orgId}:events`;
+    const prev = JSON.parse((await kv.get(key)) ?? "[]") as DomainEvent[];
+    prev.push(event);
+    await kv.put(key, JSON.stringify(prev.slice(-100)));
+  }
   const queue = env.EVENT_QUEUE as QueueProducer | undefined;
   if (queue) {
     await queue.send(event); // slow clients never block create_order
@@ -156,8 +183,8 @@ const fetchHandler = makeFetch({
       name: "subscribe_events",
       description: "Subscribe your company user to event types: order.created, sales.threshold_reached.",
       inputSchema: obj({ types: { type: "array", items: S } }, ["types"]),
-      handler: async (args, ctx) => ({
-        subscribed: await setSubscription(ctx, Array.isArray(args.types) ? args.types as string[] : []),
+      handler: async (args, ctx, env) => ({
+        subscribed: await setSubscription(ctx, Array.isArray(args.types) ? args.types as string[] : [], env),
         scope: subKey(ctx),
       }),
     },
@@ -165,23 +192,33 @@ const fetchHandler = makeFetch({
       name: "list_subscriptions",
       description: "Your current event subscriptions.",
       inputSchema: obj({}),
-      handler: (_args, ctx) => ({ types: [...(subscriptions.get(subKey(ctx)) ?? [])], scope: subKey(ctx) }),
+      handler: async (_args, ctx, env) => ({
+        types: (await doSubscriptions(ctx, env)) ?? [...(subscriptions.get(subKey(ctx)) ?? [])],
+        scope: subKey(ctx),
+      }),
     },
     {
       name: "unsubscribe_events",
       description: "Remove all your event subscriptions.",
       inputSchema: obj({}),
-      handler: (_args, ctx) => { subscriptions.delete(subKey(ctx)); return { unsubscribed: true }; },
+      handler: async (_args, ctx, env) => {
+        subscriptions.delete(subKey(ctx));
+        await doSubscriptions(ctx, env, []);
+        return { unsubscribed: true };
+      },
     },
     {
       name: "list_recent_events",
       description: "Fallback for clients without the Events extension: your company's recent events, newest first.",
       inputSchema: obj({ limit: N }),
-      handler: (args, ctx) => {
+      handler: async (args, ctx, env) => {
         const limit = Math.min(Math.max(Math.floor(num(args, "limit", 20)), 1), 100);
-        return {
-          events: eventLog.filter((e) => e.orgId === ctx.orgId).slice(-limit).reverse(),
-        };
+        const kv = statusKv(env);
+        if (kv) {
+          const stored = JSON.parse((await kv.get(`org:${ctx.orgId}:events`)) ?? "[]") as DomainEvent[];
+          if (stored.length > 0) return { events: stored.slice(-limit).reverse() };
+        }
+        return { events: eventLog.filter((e) => e.orgId === ctx.orgId).slice(-limit).reverse() };
       },
     },
     {
@@ -196,17 +233,23 @@ const fetchHandler = makeFetch({
     },
   ],
   extraMethods: {
-    "events/subscribe": async (params, ctx) => ({
-      subscribed: await setSubscription(ctx, Array.isArray(params.types) ? params.types as string[] : []),
+    "events/subscribe": async (params, ctx, env) => ({
+      subscribed: await setSubscription(ctx, Array.isArray(params.types) ? params.types as string[] : [], env),
       scope: subKey(ctx),
     }),
-    "events/unsubscribe": (_params, ctx) => {
+    "events/unsubscribe": async (_params, ctx, env) => {
       subscriptions.delete(subKey(ctx));
+      await doSubscriptions(ctx, env, []);
       return { unsubscribed: true };
     },
-    "events/list": (_params, ctx) => ({
-      events: eventLog.filter((e) => e.orgId === ctx.orgId).slice(-20).reverse(),
-    }),
+    "events/list": async (_params, ctx, env) => {
+      const kv = statusKv(env);
+      if (kv) {
+        const stored = JSON.parse((await kv.get(`org:${ctx.orgId}:events`)) ?? "[]") as DomainEvent[];
+        if (stored.length > 0) return { events: stored.slice(-20).reverse() };
+      }
+      return { events: eventLog.filter((e) => e.orgId === ctx.orgId).slice(-20).reverse() };
+    },
   },
   healthExtra: (env) => ({
     events: env.EVENT_QUEUE ? "queue" : "fallback-inline",

@@ -130,8 +130,8 @@ async function callStub(ctx: Ctx, env: Env, path: string, body: unknown) {
 }
 
 function rateLimit(env: Env): number {
-  const v = Number(env.RATE_LIMIT_PER_MIN ?? 30);
-  return Number.isFinite(v) && v > 0 ? v : 30;
+  const v = Number(env.RATE_LIMIT_PER_MIN ?? 20);
+  return Number.isFinite(v) && v > 0 ? v : 20;
 }
 
 async function checkRate(ctx: Ctx, env: Env): Promise<void> {

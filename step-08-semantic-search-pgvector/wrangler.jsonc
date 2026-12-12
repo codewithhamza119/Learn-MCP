@@ -5,9 +5,10 @@
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
   "vars": { "DEMO_MODE": "true" },
-  // Workers AI provides bge-m3 embeddings (@cf/baai/bge-m3, 1024 dims) when
-  // bound; without the binding the Worker uses the deterministic fallback
-  // embedder (see NOTES.md — honest status).
+  // Workers AI provides bge-m3 embeddings (@cf/baai/bge-m3, 1024 dims) via
+  // this binding (attached 2026-12-13; /health reports workers-ai-bge-m3).
+  // pgvector/Hyperdrive is NOT bound yet: the deploy API token has no
+  // Hyperdrive permission and the Neon connection string cannot be delivered
+  // as a Worker secret from the vault (see step-07 config note).
   "ai": { "binding": "AI" },
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_HYPERDRIVE_CONFIG_ID" }],
 }

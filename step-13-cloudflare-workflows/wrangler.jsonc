@@ -4,6 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
+  // Run registry: status/approve calls can land on a different isolate
+  // than start, so run records persist in KV (provisioned 2026-12-13).
+  "kv_namespaces": [{ "binding": "STATUS_KV", "id": "44ca2dd774de4ee1a1d5184fabc5b73b" }],
   "workflows": [
     {
       "name": "learn-mcp-step-13-sales-report",

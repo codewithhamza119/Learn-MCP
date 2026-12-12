@@ -124,6 +124,18 @@ interface RunRecord {
 }
 const runs = new Map<string, RunRecord>();
 
+interface StatusKv { get(k: string): Promise<string | null>; put(k: string, v: string): Promise<void> }
+function statusKv(env?: Env): StatusKv | undefined { return env?.STATUS_KV as StatusKv | undefined; }
+
+async function saveRun(env: Env | undefined, record: RunRecord): Promise<void> {
+  const kv = statusKv(env); if (kv) await kv.put(`run:${record.id}`, JSON.stringify(record));
+}
+async function loadRun(env: Env | undefined, id: string): Promise<RunRecord | null> {
+  const kv = statusKv(env); if (!kv) return null;
+  const raw = await kv.get(`run:${id}`);
+  return raw ? (JSON.parse(raw) as RunRecord) : null;
+}
+
 async function runFallback(record: RunRecord): Promise<void> {
   const step = {
     do: async <T>(_name: string, fn: () => Promise<T> | T): Promise<T> => {
@@ -163,8 +175,9 @@ interface WorkflowBinding {
   }>;
 }
 
-function ownRun(runId: string, ctx: Ctx): RunRecord {
-  const record = runs.get(runId);
+async function ownRun(runId: string, ctx: Ctx, env?: Env): Promise<RunRecord> {
+  const record = runs.get(runId) ?? (await loadRun(env, runId)) ?? undefined;
+  if (record) runs.set(record.id, record);
   if (record) {
     if (record.orgId !== ctx.orgId) throw new ToolError("Report run not found.");
     return record;
@@ -207,6 +220,7 @@ const fetchHandler = makeFetch({
           const instance = await binding.create({ id: record.id, params: { orgId: ctx.orgId, userId: ctx.userId, year } });
           record.id = instance.id;
           runs.set(record.id, record);
+          await saveRun(env, record);
         } else {
           void runFallback(record); // parks at wait-for-approval
           // Let it reach the approval wait before replying.
@@ -223,7 +237,7 @@ const fetchHandler = makeFetch({
       description: "Current step of a report run, and the report when published.",
       inputSchema: obj({ runId: S }, ["runId"]),
       handler: async (args, ctx, env) => {
-        const record = ownRun(str(args, "runId"), ctx);
+        const record = await ownRun(str(args, "runId"), ctx, env);
         const binding = env.REPORT_WORKFLOW as WorkflowBinding | undefined;
         if (binding && record.mode === "workflow") {
           const instance = await binding.get(record.id);
@@ -242,7 +256,7 @@ const fetchHandler = makeFetch({
       inputSchema: obj({ runId: S }, ["runId"]),
       handler: async (args, ctx, env) => {
         requireRole(ctx, "admin", "manager");
-        const record = ownRun(str(args, "runId"), ctx);
+        const record = await ownRun(str(args, "runId"), ctx, env);
         const payload = { approvedBy: ctx.userId, approverRole: ctx.role };
         const binding = env.REPORT_WORKFLOW as WorkflowBinding | undefined;
         if (binding && record.mode === "workflow") {

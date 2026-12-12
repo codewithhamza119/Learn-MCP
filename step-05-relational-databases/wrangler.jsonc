@@ -5,6 +5,10 @@
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
   "vars": { "DEMO_MODE": "true" },
-  // Neon is reached over HTTPS via the DATABASE_URL secret (never in this file).
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_HYPERDRIVE_CONFIG_ID" }],
+  // Neon/Hyperdrive is NOT bound yet (2026-12-13): the deploy API token has
+  // no Hyperdrive permission, and the vault DATABASE_URL surrogate does not
+  // swap into the Cloudflare API body (re-verified 2026-12-13 on step-05:
+  // secret set OK, tool call failed, secret deleted, demo mode restored).
+  // Bind HYPERDRIVE here once a config exists; until then /health honestly
+  // reports the in-memory demo data source.
 }

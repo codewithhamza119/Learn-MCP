@@ -5,11 +5,10 @@
   "compatibility_date": "2026-12-12",
   "workers_dev": true,
   "vars": { "DEMO_MODE": "true" },
-  // Shared tier: one Hyperdrive config (RLS). Enterprise tier: its own config
-  // to its own Neon database. Replace ids after provisioning (see TENANCY.md).
-  "hyperdrive": [
-    { "binding": "HYPERDRIVE_SHARED", "id": "REPLACE_WITH_SHARED_HYPERDRIVE_ID" },
-    { "binding": "HYPERDRIVE_ENTERPRISE", "id": "REPLACE_WITH_ENTERPRISE_HYPERDRIVE_ID" }
-  ],
-  "kv_namespaces": [{ "binding": "SETTINGS_KV", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }],
+  // SETTINGS_KV namespace learn-mcp-step-07-settings, provisioned 2026-12-13.
+  // Hyperdrive (shared RLS + enterprise dedicated, see TENANCY.md) is NOT bound
+  // yet: the deploy API token has no Hyperdrive permission and the Neon
+  // connection string cannot be delivered as a Worker secret from the vault
+  // (surrogate does not swap into the Cloudflare API body; verified 2026-12-10).
+  "kv_namespaces": [{ "binding": "SETTINGS_KV", "id": "8aa98d801c80456eaa9e77c7bedf5691" }],
 }

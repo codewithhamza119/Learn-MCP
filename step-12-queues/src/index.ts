@@ -47,6 +47,22 @@ interface ImportRecord {
 }
 
 const imports = new Map<string, ImportRecord>();
+
+interface StatusKv { get(k: string): Promise<string | null>; put(k: string, v: string): Promise<void> }
+function statusKv(env?: Env): StatusKv | undefined { return env?.STATUS_KV as StatusKv | undefined; }
+
+async function saveImport(env: Env | undefined, record: ImportRecord): Promise<void> {
+  const kv = statusKv(env); if (!kv) return;
+  await kv.put(`import:${record.id}`, JSON.stringify(record));
+  const idxKey = `org:${record.orgId}:imports`;
+  const idx = JSON.parse((await kv.get(idxKey)) ?? "[]") as string[];
+  if (!idx.includes(record.id)) { idx.push(record.id); await kv.put(idxKey, JSON.stringify(idx)); }
+}
+async function loadImport(env: Env | undefined, id: string): Promise<ImportRecord | null> {
+  const kv = statusKv(env); if (!kv) return null;
+  const raw = await kv.get(`import:${id}`);
+  return raw ? (JSON.parse(raw) as ImportRecord) : null;
+}
 const orders = new Map<string, Record<string, unknown>>(); // key: importId:rowNumber
 const processedBatches = new Set<string>(); // importId:batchIndex (idempotency)
 const memberships = new Map<string, boolean>(); // org:user -> active (default true)
@@ -73,10 +89,11 @@ export function parseCsv(csv: string): ImportMessage["rows"] {
 }
 
 /** The consumer logic. Used by queue() when bound, and inline as fallback. */
-export async function processMessage(msg: ImportMessage): Promise<{ written: number; refused?: string }> {
+export async function processMessage(msg: ImportMessage, env?: Env): Promise<{ written: number; refused?: string }> {
   const batchKey = `${msg.importId}:${msg.batchIndex}`;
   if (processedBatches.has(batchKey)) return { written: 0 }; // redelivery: idempotent no-op
-  const record = imports.get(msg.importId);
+  let record = imports.get(msg.importId);
+  if (!record) { record = (await loadImport(env, msg.importId)) ?? undefined; if (record) imports.set(record.id, record); }
   if (!record) return { written: 0, refused: "unknown import" };
   // Tenant envelope re-check: message must match the import's company.
   if (record.orgId !== msg.orgId || record.userId !== msg.userId) {
@@ -89,6 +106,7 @@ export async function processMessage(msg: ImportMessage): Promise<{ written: num
     }
     processedBatches.add(batchKey);
     finishIfComplete(record);
+    await saveImport(env, record);
     return { written: 0, refused: "user no longer an active member" };
   }
   if (record.status === "done" || record.status === "done_with_failures") {
@@ -114,6 +132,12 @@ export async function processMessage(msg: ImportMessage): Promise<{ written: num
   record.doneRows += written;
   processedBatches.add(batchKey);
   finishIfComplete(record);
+  await saveImport(env, record);
+  const kv = statusKv(env);
+  if (kv) {
+    const mine = [...orders.values()].filter((o) => o.importId === record.id);
+    await kv.put(`orders:${record.id}`, JSON.stringify(mine));
+  }
   return { written };
 }
 
@@ -149,6 +173,7 @@ const fetchHandler = makeFetch({
           createdAt: new Date().toISOString(),
         };
         imports.set(importId, record);
+        await saveImport(env, record);
         const batches: ImportMessage[] = [];
         for (let i = 0; i < rows.length; i += BATCH_SIZE) {
           batches.push({
@@ -186,9 +211,9 @@ const fetchHandler = makeFetch({
       name: "get_import_status",
       description: "Rows done, rows failed and why, for one of your company's imports.",
       inputSchema: obj({ importId: S }, ["importId"]),
-      handler: (args, ctx) => {
+      handler: async (args, ctx, env) => {
         const importId = str(args, "importId");
-        const record = imports.get(importId);
+        const record = imports.get(importId) ?? (await loadImport(env, importId)) ?? undefined;
         if (record) {
           // Another company's import ID reveals nothing.
           if (record.orgId !== ctx.orgId) throw new ToolError("Import not found.");
@@ -205,9 +230,19 @@ const fetchHandler = makeFetch({
       name: "list_imported_orders",
       description: "Orders written by imports for your company.",
       inputSchema: obj({}),
-      handler: (_args, ctx) => ({
-        orders: [...orders.values()].filter((o) => o.orgId === ctx.orgId),
-      }),
+      handler: async (_args, ctx, env) => {
+        const kv = statusKv(env);
+        if (kv) {
+          const idx = JSON.parse((await kv.get(`org:${ctx.orgId}:imports`)) ?? "[]") as string[];
+          const all: Record<string, unknown>[] = [];
+          for (const id of idx) {
+            const raw = await kv.get(`orders:${id}`);
+            if (raw) all.push(...(JSON.parse(raw) as Record<string, unknown>[]));
+          }
+          if (all.length > 0) return { orders: all };
+        }
+        return { orders: [...orders.values()].filter((o) => o.orgId === ctx.orgId) };
+      },
     },
     {
       name: "set_membership_status",
@@ -230,10 +265,10 @@ const fetchHandler = makeFetch({
 export default {
   fetch: fetchHandler,
   /** Queue consumer (bound by wrangler.jsonc on `wrangler deploy`). */
-  async queue(batch: { messages: { body: ImportMessage; ack(): void; retry(): void }[] }, _env: Env) {
+  async queue(batch: { messages: { body: ImportMessage; ack(): void; retry(): void }[] }, env: Env) {
     for (const message of batch.messages) {
       try {
-        await processMessage(message.body);
+        await processMessage(message.body, env);
         message.ack();
       } catch {
         message.retry(); // after max_retries it lands in the DLQ, not lost

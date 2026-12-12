@@ -98,6 +98,22 @@ interface TaskRecord {
   createdAt: string; updatedAt: string;
 }
 const tasks = new Map<string, TaskRecord>();
+
+interface StatusKv { get(k: string): Promise<string | null>; put(k: string, v: string): Promise<void> }
+function statusKv(env?: Env): StatusKv | undefined { return env?.STATUS_KV as StatusKv | undefined; }
+
+async function saveTask(env: Env | undefined, record: TaskRecord): Promise<void> {
+  const kv = statusKv(env); if (!kv) return;
+  await kv.put(`task:${record.id}`, JSON.stringify(record));
+  const idxKey = `org:${record.orgId}:tasks`;
+  const idx = JSON.parse((await kv.get(idxKey)) ?? "[]") as string[];
+  if (!idx.includes(record.id)) { idx.push(record.id); await kv.put(idxKey, JSON.stringify(idx)); }
+}
+async function loadTask(env: Env | undefined, id: string): Promise<TaskRecord | null> {
+  const kv = statusKv(env); if (!kv) return null;
+  const raw = await kv.get(`task:${id}`);
+  return raw ? (JSON.parse(raw) as TaskRecord) : null;
+}
 const pendingApprovals = new Map<string, (p: unknown) => void>();
 
 function taskView(t: TaskRecord) {
@@ -179,6 +195,7 @@ async function createTask(year: number, ctx: Ctx, env: Env): Promise<TaskRecord>
     const instance = await binding.create({ id: record.id, params: { orgId: ctx.orgId, userId: ctx.userId, year } });
     record.id = instance.id;
     tasks.set(record.id, record);
+    await saveTask(env, record);
   } else {
     void runFallback(record);
     await new Promise((r) => setTimeout(r, 10));
@@ -186,8 +203,9 @@ async function createTask(year: number, ctx: Ctx, env: Env): Promise<TaskRecord>
   return record;
 }
 
-function ownTask(taskId: string, ctx: Ctx): TaskRecord {
-  const record = tasks.get(taskId);
+async function ownTask(taskId: string, ctx: Ctx, env?: Env): Promise<TaskRecord> {
+  const record = tasks.get(taskId) ?? (await loadTask(env, taskId)) ?? undefined;
+  if (record) tasks.set(record.id, record);
   if (record) {
     if (record.orgId !== ctx.orgId) throw new ToolError("Task not found.");
     return record;
@@ -203,6 +221,29 @@ function ownTask(taskId: string, ctx: Ctx): TaskRecord {
   };
   tasks.set(taskId, synth);
   return synth;
+}
+
+
+/** In workflow mode the Workflow instance is the source of truth for
+ * progress/result; refresh the registry record from it on every read. */
+async function refreshTask(record: TaskRecord, env: Env): Promise<TaskRecord> {
+  const binding = env.REPORT_WORKFLOW as WorkflowBinding | undefined;
+  if (!binding || record.mode !== "workflow" || record.status === "cancelled") return record;
+  try {
+    const st = await (await binding.get(record.id)).status();
+    if (st.status === "complete") {
+      record.status = "completed"; record.progress = 100; record.currentStep = "done";
+      record.report = st.output; record.updatedAt = new Date().toISOString();
+      await saveTask(env, record);
+    } else if (st.status === "errored" || st.status === "terminated") {
+      record.status = "failed"; record.error = st.error?.message ?? st.status;
+      record.updatedAt = new Date().toISOString();
+      await saveTask(env, record);
+    } else if (record.currentStep === "starting") {
+      record.currentStep = "running (workflow)"; record.progress = 50;
+    }
+  } catch { /* instance not visible yet; return registry view */ }
+  return record;
 }
 
 async function cancelTask(record: TaskRecord, env: Env): Promise<TaskRecord> {
@@ -256,13 +297,13 @@ const fetchHandler = makeFetch({
       name: "get_task_status",
       description: "Progress and result of one of your company's tasks (fallback for tasks/get).",
       inputSchema: obj({ taskId: S }, ["taskId"]),
-      handler: (args, ctx) => taskView(ownTask(str(args, "taskId"), ctx)),
+      handler: async (args, ctx, env) => taskView(await refreshTask(await ownTask(str(args, "taskId"), ctx, env), env)),
     },
     {
       name: "cancel_task",
       description: "Cancel a running task (terminates the Workflow run).",
       inputSchema: obj({ taskId: S }, ["taskId"]),
-      handler: async (args, ctx, env) => taskView(await cancelTask(ownTask(str(args, "taskId"), ctx), env)),
+      handler: async (args, ctx, env) => { const t = await cancelTask(await ownTask(str(args, "taskId"), ctx, env), env); await saveTask(env, t); return taskView(t); },
     },
     {
       name: "approve_task",
@@ -270,7 +311,7 @@ const fetchHandler = makeFetch({
       inputSchema: obj({ taskId: S }, ["taskId"]),
       handler: async (args, ctx, env) => {
         requireRole(ctx, "admin", "manager");
-        const record = ownTask(str(args, "taskId"), ctx);
+        const record = await ownTask(str(args, "taskId"), ctx, env);
         const binding = env.REPORT_WORKFLOW as WorkflowBinding | undefined;
         if (binding && record.mode === "workflow") {
           const instance = await binding.get(record.id);
@@ -318,7 +359,7 @@ const fetchHandler = makeFetch({
       name: "get_report_status",
       description: "Fallback (no Tasks support): status of a sales report run.",
       inputSchema: obj({ runId: S }, ["runId"]),
-      handler: (args, ctx) => taskView(ownTask(str(args, "runId"), ctx)),
+      handler: async (args, ctx, env) => taskView(await refreshTask(await ownTask(str(args, "runId"), ctx, env), env)),
     },
     {
       name: "set_membership_status",
@@ -352,12 +393,22 @@ const fetchHandler = makeFetch({
     },
   ],
   extraMethods: {
-    "tasks/get": (params, ctx) => taskView(ownTask(String(params.taskId ?? ""), ctx)),
-    "tasks/cancel": async (params, ctx, env) =>
-      taskView(await cancelTask(ownTask(String(params.taskId ?? ""), ctx), env)),
-    "tasks/list": (_params, ctx) => ({
-      tasks: [...tasks.values()].filter((t) => t.orgId === ctx.orgId).map(taskView),
-    }),
+    "tasks/get": async (params, ctx, env) => taskView(await refreshTask(await ownTask(String(params.taskId ?? ""), ctx, env), env)),
+    "tasks/cancel": async (params, ctx, env) => {
+      const t = await cancelTask(await ownTask(String(params.taskId ?? ""), ctx, env), env);
+      await saveTask(env, t);
+      return taskView(t);
+    },
+    "tasks/list": async (_params, ctx, env) => {
+      const kv = statusKv(env);
+      if (kv) {
+        const idx = JSON.parse((await kv.get(`org:${ctx.orgId}:tasks`)) ?? "[]") as string[];
+        const loaded: TaskRecord[] = [];
+        for (const id of idx) { const t = await loadTask(env, id); if (t) loaded.push(t); }
+        if (loaded.length > 0) return { tasks: loaded.map(taskView) };
+      }
+      return { tasks: [...tasks.values()].filter((t) => t.orgId === ctx.orgId).map(taskView) };
+    },
   },
   healthExtra: (env) => ({
     workflow: env.REPORT_WORKFLOW ? "bound" : "fallback-runner",
