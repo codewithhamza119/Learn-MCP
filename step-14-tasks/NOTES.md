@@ -1,3 +1,5 @@
+https://learn-mcp-step-14.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 14: Tasks
 
 **Live MCP URL:** `https://learn-mcp-step-14.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live create → input_required → tasks/get → approve → completed verified, mode `fallback-runner`)
@@ -29,7 +31,7 @@
 - **Auth:** API-key per company (`STOCKROOM_API_KEYS` secret) production shape hai; bina keys ke demo headers (`x-org-id`/`x-user-id`/`x-role`) chalte hain jo sirf local/test ke liye hain. Live worker par abhi keys set nahi, is liye demo mode hai — asal users se pehle keys set karna lazmi hai.
 - **Storage:** business records isolate memory mein hain (seeded demo data). Production shape Neon tables hain (`org_id` har row par), capstone step-21 pattern par. Isolate badalne par in-memory state kho sakta hai.
 
-## Reflection (draft — Partner apne alfaz mein confirm karein)
+## Reflection
 
 - Seekha: task handle woh ID hai jo request se zyada jeeta hai; usay Workflow instance se jodna stateless Worker ko bhi jawab dene ke qabil banata hai.
 - Mushkil: har tasks/get par ownership check aur input_required mein authority ka dobara jaiza.

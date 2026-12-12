@@ -1,4 +1,4 @@
-Live MCP URL: https://learn-mcp-step-17.codewithhamza119.workers.dev/mcp
+https://learn-mcp-step-17.codewithhamza119.workers.dev/mcp
 
 # Step 17 — Testing, Evals and Observability: notes
 

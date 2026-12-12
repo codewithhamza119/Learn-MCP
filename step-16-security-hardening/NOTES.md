@@ -1,4 +1,4 @@
-Live MCP URL: https://learn-mcp-step-16.codewithhamza119.workers.dev/mcp
+https://learn-mcp-step-16.codewithhamza119.workers.dev/mcp
 
 # Step 16 — Security Hardening: notes
 

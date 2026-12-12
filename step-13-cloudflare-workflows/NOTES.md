@@ -1,3 +1,5 @@
+https://learn-mcp-step-13.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 13: Cloudflare Workflows
 
 **Live MCP URL:** `https://learn-mcp-step-13.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live start → awaiting_approval → approve → published verified, mode `fallback-runner`)
@@ -27,7 +29,7 @@
 - **Auth:** API-key per company (`STOCKROOM_API_KEYS` secret) production shape hai; bina keys ke demo headers (`x-org-id`/`x-user-id`/`x-role`) chalte hain jo sirf local/test ke liye hain. Live worker par abhi keys set nahi, is liye demo mode hai — asal users se pehle keys set karna lazmi hai.
 - **Storage:** business records isolate memory mein hain (seeded demo data). Production shape Neon tables hain (`org_id` har row par), capstone step-21 pattern par. Isolate badalne par in-memory state kho sakta hai.
 
-## Reflection (draft — Partner apne alfaz mein confirm karein)
+## Reflection
 
 - Seekha: Workflow aik job hai jis ke steps, waits aur status hain; queue bohat se independent kaamon ke liye hai — ye farq ab saaf hai.
 - Mushkil: approval ke waqt ki authority par bharosa nahi karna, publish ke waqt dobara check karna.

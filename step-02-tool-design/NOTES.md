@@ -1,4 +1,4 @@
-Live MCP URL: https://learn-mcp-step-02.codewithhamza119.workers.dev/mcp
+https://learn-mcp-step-02.codewithhamza119.workers.dev/mcp
 
 # Step 02 — Designing Good Tools: notes
 

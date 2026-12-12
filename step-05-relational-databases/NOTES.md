@@ -1,3 +1,5 @@
+https://learn-mcp-step-05.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 05: Relational Databases and Normal Forms with Neon
 
 **Live MCP URL:** https://learn-mcp-step-05.codewithhamza119.workers.dev/mcp
@@ -44,6 +46,58 @@ organizations 1───* customers 1───* orders 1───* order_items *
 staging.sales_flat  ──(INSERT SELECT DISTINCT)──▶  the five tables above
 ```
 
+The same schema as a Mermaid ER diagram (from `db/migrations/002_normalized_3nf.sql`;
+`org_id` is on customers, categories, products and orders — `order_items` inherits
+tenancy through its order):
+
+```mermaid
+erDiagram
+    organizations ||--o{ customers : "org_id"
+    organizations ||--o{ categories : "org_id"
+    organizations ||--o{ products : "org_id"
+    organizations ||--o{ orders : "org_id"
+    customers ||--o{ orders : "customer_id"
+    categories ||--o{ products : "category_id"
+    orders ||--o{ order_items : "order_id"
+    products ||--o{ order_items : "product_id"
+    organizations {
+        text id PK
+        text name
+        timestamptz created_at
+    }
+    customers {
+        text id PK
+        text org_id FK
+        text name
+        text city
+        text email "unique per org"
+    }
+    categories {
+        text id PK
+        text org_id FK
+        text name "unique per org"
+    }
+    products {
+        text id PK
+        text org_id FK
+        text name
+        text category_id FK
+        numeric unit_price "catalogue price today"
+    }
+    orders {
+        text id PK
+        text org_id FK
+        text customer_id FK
+        date order_date
+    }
+    order_items {
+        text order_id PK, FK
+        text product_id PK, FK
+        int quantity
+        numeric unit_price "price charged, frozen at sale time"
+    }
+```
+
 ## Pending — honest status (not done, not claimed)
 
 - Migrations have **not yet been run on a fresh Neon branch** (`step-05`)
@@ -54,7 +108,6 @@ staging.sales_flat  ──(INSERT SELECT DISTINCT)──▶  the five tables abo
 - Screenshots (`claude.png`, `chatgpt.png`): **pending** — not taken yet; they must show this step working in Claude and ChatGPT. I will not claim them until the files exist in this folder.
 - Works in claude.ai / Claude Desktop and in ChatGPT (custom MCP server): **pending live client check** — the `/mcp` endpoint is verified by curl (initialize/tools/list/tools/call) but not yet connected inside either client.
 - Git tag + push + submission form: **pending** — done by me in GitHub Desktop after review (tag name in the README checklist). No tag is claimed here.
-- Reflection below is drafted for my review; I will adjust it into my own words before tagging.
 
 ## Reflection
 

@@ -1,4 +1,4 @@
-Live MCP URL: https://learn-mcp-step-18.codewithhamza119.workers.dev/mcp
+https://learn-mcp-step-18.codewithhamza119.workers.dev/mcp
 Staging MCP URL: https://learn-mcp-step-18-staging.codewithhamza119.workers.dev/mcp
 
 # Step 18 — Deploy and Cross-Client Test: notes

@@ -1,3 +1,5 @@
+https://learn-mcp-step-15.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 15: Events
 
 **Live MCP URL:** `https://learn-mcp-step-15.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live `create_order` → `order.created` verified, mode `fallback-inline`)
@@ -34,7 +36,7 @@ Events extension naya hai aur client support partial/roll-out mein hai (MCP clie
 
 - **Project defence (milestone 15) pending:** Partner ki awaz/video abhi record nahi hui — link yahan tab lagega.
 
-## Reflection (draft — Partner apne alfaz mein confirm karein)
+## Reflection
 
 - Seekha: event design mein payload chhota aur ID-based rakhna, aur dedupe ko pehle din se sochna.
 - Mushkil: extension support partial hone par bhi feature ko fallback se har client tak pohanchana.

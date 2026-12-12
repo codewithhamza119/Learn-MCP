@@ -1,3 +1,5 @@
+https://learn-mcp-step-10.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 10: Skills over MCP
 
 **Live MCP URL:** `https://learn-mcp-step-10.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026, Workers Scripts API; `/health` + `skills/list` live verified)
@@ -28,7 +30,7 @@ Skills over MCP (`io.modelcontextprotocol/skills`) Beta extension hai. README ke
 
 - **Project defence (milestone 10) pending:** Partner ki awaz/video abhi record nahi hui — link yahan tab lagega.
 
-## Reflection (draft — Partner apne alfaz mein confirm karein)
+## Reflection
 
 - Seekha: tools batate hain kya ho sakta hai, skills batati hain kaam theek se kaise ho — aur per-company skill woh cheez hai jo installed plugin nahi kar sakta.
 - Mushkil: private caching aur tenant isolation ko har surface (list, get, resources) par barqarar rakhna; tests se har surface check kiya.

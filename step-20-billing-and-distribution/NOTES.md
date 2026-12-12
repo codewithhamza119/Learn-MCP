@@ -1,3 +1,5 @@
+https://learn-mcp-step-20.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 20: Billing and Distribution
 
 **Live MCP URL:** `https://learn-mcp-step-20.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; live `get_my_plan` + checkout fallback verified)
@@ -34,7 +36,7 @@
 - **Auth:** API-key per company (`STOCKROOM_API_KEYS` secret) production shape hai; bina keys ke demo headers (`x-org-id`/`x-user-id`/`x-role`) chalte hain jo sirf local/test ke liye hain. Live worker par abhi keys set nahi, is liye demo mode hai — asal users se pehle keys set karna lazmi hai.
 - **Storage:** business records isolate memory mein hain (seeded demo data). Production shape Neon tables hain (`org_id` har row par), capstone step-21 pattern par. Isolate badalne par in-memory state kho sakta hai.
 
-## Reflection (draft — Partner apne alfaz mein confirm karein)
+## Reflection
 
 - Seekha: plan check server karta hai, model ya widget nahi; aur webhook ko duplicate/out-of-order ke liye pehle din se tayyar rakhna parta hai.
 - Mushkil: Stripe key ke baghair bhi pura flow sachai se banana — fake link dena sab se aasan ghalti hoti.

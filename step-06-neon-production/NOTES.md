@@ -1,3 +1,5 @@
+https://learn-mcp-step-06.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 06: Production Data Tools on Neon
 
 **Live MCP URL:** https://learn-mcp-step-06.codewithhamza119.workers.dev/mcp
@@ -42,7 +44,6 @@
 - Screenshots (`claude.png`, `chatgpt.png`): **pending** — not taken yet; they must show this step working in Claude and ChatGPT. I will not claim them until the files exist in this folder.
 - Works in claude.ai / Claude Desktop and in ChatGPT (custom MCP server): **pending live client check** — the `/mcp` endpoint is verified by curl (initialize/tools/list/tools/call) but not yet connected inside either client.
 - Git tag + push + submission form: **pending** — done by me in GitHub Desktop after review (tag name in the README checklist). No tag is claimed here.
-- Reflection below is drafted for my review; I will adjust it into my own words before tagging.
 
 ## Reflection
 

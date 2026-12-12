@@ -1,3 +1,5 @@
+https://learn-mcp-step-11.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Step 11: Durable Objects
 
 **Live MCP URL:** `https://learn-mcp-step-11.codewithhamza119.workers.dev/mcp` (deployed 12 Dec 2026; `/health` live verified, mode `fallback-in-memory`)
@@ -26,7 +28,7 @@
 - **Auth:** API-key per company (`STOCKROOM_API_KEYS` secret) production shape hai; bina keys ke demo headers (`x-org-id`/`x-user-id`/`x-role`) chalte hain jo sirf local/test ke liye hain. Live worker par abhi keys set nahi, is liye demo mode hai — asal users se pehle keys set karna lazmi hai.
 - **Storage:** business records isolate memory mein hain (seeded demo data). Production shape Neon tables hain (`org_id` har row par), capstone step-21 pattern par. Isolate badalne par in-memory state kho sakta hai.
 
-## Reflection (draft — Partner apne alfaz mein confirm karein)
+## Reflection
 
 - Seekha: Durable Object per-key strongly consistent state ke liye hai — draft aur rate counter bilkul wahi cheez hain, business records Neon mein rehne chahiye.
 - Mushkil: binding na hone par bhi wohi interface rakhna taake code jhoota na lage; fallback ko har jagah label kiya.

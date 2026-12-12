@@ -1,3 +1,5 @@
+https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp
+
 # NOTES.md — Stockroom Inventory (learn-mcp step 21 capstone)
 
 **Live MCP URL (production):** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp`
