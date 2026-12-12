@@ -1,0 +1,26 @@
+{
+  "name": "learn-mcp-step-03",
+  "version": "1.0.0",
+  "description": "Step 03 \u2014 Resources and Prompts: notes as note://{id} resources + summarize_notes prompt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/index.ts --bundle --format=esm --platform=neutral --conditions=workerd --external:node:* --outfile=dist/worker.js",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.0.0"
+  }
+}

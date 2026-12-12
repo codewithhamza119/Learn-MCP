@@ -1,0 +1,152 @@
+[
+  {
+    "id": 1,
+    "prompt": "Show me all our records",
+    "expectedTool": "list_records"
+  },
+  {
+    "id": 2,
+    "prompt": "What records do we have?",
+    "expectedTool": "list_records"
+  },
+  {
+    "id": 3,
+    "prompt": "List everything saved for our company",
+    "expectedTool": "list_records"
+  },
+  {
+    "id": 4,
+    "prompt": "Show recent records",
+    "expectedTool": "list_records"
+  },
+  {
+    "id": 5,
+    "prompt": "Open the record about Karachi Foods",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 6,
+    "prompt": "Find anything mentioning the Friday price list",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 7,
+    "prompt": "Search for Lahore depot",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 8,
+    "prompt": "Any notes about unpaid invoices?",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 9,
+    "prompt": "Look up records about cooking oil",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 10,
+    "prompt": "Find the record with id abc123",
+    "expectedTool": "get_record"
+  },
+  {
+    "id": 11,
+    "prompt": "Read that record in full",
+    "expectedTool": "get_record"
+  },
+  {
+    "id": 12,
+    "prompt": "Open record xyz789",
+    "expectedTool": "get_record"
+  },
+  {
+    "id": 13,
+    "prompt": "Save a note: called Ali, wants price list Friday",
+    "expectedTool": "create_record"
+  },
+  {
+    "id": 14,
+    "prompt": "Record that the Lahore depot visit went well",
+    "expectedTool": "create_record"
+  },
+  {
+    "id": 15,
+    "prompt": "Note down today's delivery to Karachi Foods",
+    "expectedTool": "create_record"
+  },
+  {
+    "id": 16,
+    "prompt": "Add a record about the new supplier",
+    "expectedTool": "create_record"
+  },
+  {
+    "id": 17,
+    "prompt": "Write down that invoice 42 was paid",
+    "expectedTool": "create_record"
+  },
+  {
+    "id": 18,
+    "prompt": "How many records do we have?",
+    "expectedTool": "get_stats"
+  },
+  {
+    "id": 19,
+    "prompt": "Give me an overview of our records count",
+    "expectedTool": "get_stats"
+  },
+  {
+    "id": 20,
+    "prompt": "Stats please",
+    "expectedTool": "get_stats"
+  },
+  {
+    "id": 21,
+    "prompt": "What have we saved so far?",
+    "expectedTool": "list_records"
+  },
+  {
+    "id": 22,
+    "prompt": "Search records for Ali",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 23,
+    "prompt": "Find records from the sales team about Karachi",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 24,
+    "prompt": "Show me the full text of that note",
+    "expectedTool": "get_record"
+  },
+  {
+    "id": 25,
+    "prompt": "Create a record titled Q1 prices",
+    "expectedTool": "create_record"
+  },
+  {
+    "id": 26,
+    "prompt": "Save this: Globex order confirmed",
+    "expectedTool": "create_record"
+  },
+  {
+    "id": 27,
+    "prompt": "List our latest entries",
+    "expectedTool": "list_records"
+  },
+  {
+    "id": 28,
+    "prompt": "How big is our record collection?",
+    "expectedTool": "get_stats"
+  },
+  {
+    "id": 29,
+    "prompt": "Look for anything about rice stock",
+    "expectedTool": "search_records"
+  },
+  {
+    "id": 30,
+    "prompt": "Get me record deadbeef01",
+    "expectedTool": "get_record"
+  }
+]

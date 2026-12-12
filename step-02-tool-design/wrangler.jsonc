@@ -1,0 +1,14 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-02",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  // Create the namespace once, then paste its id here:
+  //   npx wrangler kv namespace create learn-mcp-step-02-notes
+  // Until a real id is set, a deploy without this binding runs on the
+  // in-memory fallback and /health reports storage: "memory-fallback".
+  "kv_namespaces": [
+    { "binding": "NOTES", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+  ]
+}

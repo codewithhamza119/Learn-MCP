@@ -1,0 +1,7 @@
+# Copy to .dev.vars (git-ignored). Never commit real values.
+DEMO_MODE=true
+# Shared tier Neon (step-07 branch) and, for enterprise, the dedicated
+# database connection string used by migration scripts only — the Worker
+# itself reaches Neon through Hyperdrive and holds no connection string.
+# DATABASE_URL=postgresql://stockroom_connector:password@host/db?sslmode=require
+# AUTH_TOKENS={"replace-me":{"userId":"user_ayesha","email":"ayesha@acme.example","name":"Ayesha Khan","orgId":"org_acme","orgName":"Acme Traders","role":"admin"}}

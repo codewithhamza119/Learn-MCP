@@ -1,0 +1,7 @@
+# Copy to .dev.vars (git-ignored). Never commit real values.
+DEMO_MODE=true
+# Pre-issued bearer tokens until Better Auth sign-in is live (see NOTES.md).
+# AUTH_TOKENS={"replace-with-a-long-random-token":{"userId":"user_ayesha","email":"ayesha@acme.example","name":"Ayesha Khan"}}
+# Better Auth (pending provisioning):
+# BETTER_AUTH_SECRET=replace-with-32-plus-random-chars
+# BETTER_AUTH_URL=https://learn-mcp-step-04.codewithhamza119.workers.dev

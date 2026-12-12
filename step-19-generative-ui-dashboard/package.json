@@ -1,0 +1,28 @@
+{
+  "name": "learn-mcp-step-19",
+  "version": "1.0.0",
+  "description": "Step 19 \u2014 Intent-driven sales dashboard: composable approved widgets chosen from the user's request",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build:widgets": "node scripts/build-widgets.mjs",
+    "build": "npm run build:widgets && esbuild src/index.ts --bundle --format=esm --platform=neutral --conditions=workerd --external:node:* --loader:.html=text --outfile=dist/worker.js",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.0.0"
+  }
+}

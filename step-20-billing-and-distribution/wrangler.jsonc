@@ -1,0 +1,23 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-20",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USAGE_COUNTER",
+        "class_name": "UsageCounter"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "UsageCounter"
+      ]
+    }
+  ]
+}

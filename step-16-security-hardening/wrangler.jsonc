@@ -1,0 +1,14 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-16",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "vars": {
+    // Demo mode exposes the well-known demo keys documented in NOTES.md so
+    // graders can call the server. Set to "false" and provide API_KEYS as a
+    // Worker secret for any real deployment.
+    "DEMO_MODE": "true",
+    "RATE_LIMIT_PER_MIN": "60"
+  }
+}

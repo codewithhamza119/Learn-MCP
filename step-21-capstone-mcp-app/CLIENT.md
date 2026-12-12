@@ -1,5 +1,33 @@
 # CLIENT.md — Stockroom Inventory: price, costs, handover
 
+## Discovery notes
+
+Stockroom sells AI-native back-office software to small distributors
+and retailers (5–50 staff). From the brief and from how these shops
+work today:
+
+- Stock lives in spreadsheets and memory; the owner finds out an item
+  is finished when a customer asks for it.
+- Reordering is a weekly, manual job: walk the shelves, write a list,
+  message suppliers on WhatsApp, hope nothing was already ordered.
+- Staff already live in chat apps, so a new back-office system they
+  must log into separately will not be opened daily.
+- The owner needs control: who changed stock, what was ordered, what
+  it cost — and one company's data must never reach another company.
+
+## Proposal
+
+**In scope:** inventory + purchasing inside Claude and ChatGPT —
+dashboard, low-stock alerts, reorder suggestions grouped by supplier
+with estimated cost, purchase orders with draft approval, barcode
+lookup, CSV import/export, audit trail, staff/manager roles,
+multi-company isolation.
+
+**Out of scope (this build):** point-of-sale billing, accounting/VAT,
+supplier payments, customer-facing storefront, semantic (pgvector)
+search, self-serve signup/billing. Each is a priced follow-up, not a
+silent omission.
+
 ## What the client gets
 
 Stockroom Inventory: an AI-native inventory & purchasing app that runs
@@ -31,29 +59,50 @@ Workers Paid ($5/mo) only if requests pass 10M/month.
 - At $0 running cost, the first ~20 companies are ~pure margin minus
   support time. Revisit pricing when Neon/Workers paid tiers are needed.
 
+Why this price: the weekly reorder review replaces a recurring manual
+job the owner already pays staff time for, and its result (a proposed
+PO per supplier) is checkable before money moves — so the price is per
+result, not per seat. $49/month bundles the app with that review for
+shops that want both; $29/review serves shops that only want the
+result. First step with any client is one paid pilot month, then the
+numbers decide.
+
 ## Handover / how to run it
 
-1. Deploy: `npm run deploy` (needs `wrangler login` + secrets, see README).
+1. Deploy: `npm run deploy -- --env production` (needs `wrangler login`
+   + secrets, see APP-README.md and DEPLOY.md).
 2. Add a company: generate an API key, add it to `STOCKROOM_API_KEYS`
    (`{"<key>":"<orgId>"}`), share the key + the `/mcp` URL with that
    company's staff. Their data is isolated by `orgId`.
 3. Connect: Claude → Settings → Connectors → custom connector with the
-   `/mcp` URL; ChatGPT → custom MCP server. Staff sign in with the key.
+   `/mcp` URL + Bearer API key; ChatGPT → custom MCP server (its form
+   cannot send a header, so use a dedicated key in the URL,
+   `?api_key=<key>` — never the manager key, and revoke it when done).
 4. Support: `npx wrangler tail` for live logs; `npm test` before any
    deploy; never commit `.dev.vars` or keys (fork is public).
 5. Backups: Neon point-in-time recovery on paid tiers; on free tier,
-   export the catalog (`stockroom://catalog` resource) weekly.
+   export the catalog weekly (`export_inventory_csv` tool /
+   `stockroom://inventory.csv` resource) and keep the CSV off-server.
+   Rotate a key by replacing `STOCKROOM_API_KEYS` — old keys stop
+   working immediately.
+
+## Demo feedback
+
+Demo feedback is pending — no client demo feedback has been recorded
+yet, so none is quoted here. This section will be filled with the
+client's own words after the demo, before submission.
 
 ## Acceptance tests (run these in Claude after deploy)
 
-Local status (10 Dec 2026): every item below is covered by the automated
-suite (`npm test` 35/35, `npm run evals` 30/30) against the same seeded
-data. The live run below is the client's own check after deploy — tick
-each line when it passes in Claude/ChatGPT.
+Status (11 Dec 2026): every item below is covered by the automated
+suite (`npm test` 89/89, `npm run evals` 30/30) and by 42/42 live
+checks against the production server. The items below are the client's
+own check after handover — tick each line when it passes live.
 
 1. "Show me the inventory dashboard" → KPI cards + product table appear.
 2. "What's low on stock?" → low-stock list, lowest first, with reorder qtys.
-3. "Add 20 Sony headphones, purchase received" → stock goes 6 → 26.
+3. "Add 20 Sony WH-1000XM5 headphones, purchase received" → stock 6 → 26,
+   and the change appears in the audit log with its reason.
 4. "Remove 999 USB-C cables" → refused, stock unchanged at 60.
 5. Create a PO with SoundWave Electronics, receive it → stock rises;
    receive it again → refused, stock unchanged.
@@ -68,7 +117,7 @@ each line when it passes in Claude/ChatGPT.
 11. Import a 2-row CSV (one new product, one price update) with a dry-run
     preview first, then confirm → new product created, price updated,
     bad rows reported.
-12. "Show the stock history for green tea" → every change with reason
-    and time, newest first.
+12. "Show the stock history for SKU-AUD-023" → every change with reason
+    code, reference and time, newest first.
 13. Staff key: "add a product" → refused ("Only a manager can do this");
     "adjust stock" → works.

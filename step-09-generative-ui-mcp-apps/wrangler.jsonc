@@ -1,0 +1,15 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-09",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "rules": [
+    {
+      "globs": [
+        "**/*.html"
+      ],
+      "type": "Text"
+    }
+  ]
+}

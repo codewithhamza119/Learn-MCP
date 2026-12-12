@@ -1,0 +1,13 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-08",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "vars": { "DEMO_MODE": "true" },
+  // Workers AI provides bge-m3 embeddings (@cf/baai/bge-m3, 1024 dims) when
+  // bound; without the binding the Worker uses the deterministic fallback
+  // embedder (see NOTES.md — honest status).
+  "ai": { "binding": "AI" },
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_HYPERDRIVE_CONFIG_ID" }],
+}

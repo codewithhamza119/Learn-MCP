@@ -5,7 +5,7 @@
 | Env | Worker name | Data | How |
 |---|---|---|---|
 | Local dev | — | In-memory demo store | `npm run dev` (demo mode, no key) |
-| Staging | `learn-mcp-step-21-staging` | In-memory demo store | `npm run deploy -- --env staging` |
+| Staging | `learn-mcp-step-21-staging` | Neon Postgres (shared with production — treat as real data) | `npm run deploy -- --env staging` |
 | Production | `learn-mcp-step-21` | Neon Postgres (`DATABASE_URL` secret) | `npm run deploy -- --env production` |
 
 Staging and production are separate Workers, so a staging deploy never
@@ -15,7 +15,7 @@ touches the graded production URL. The production env sets
 ## Release checklist (run in order)
 
 - [ ] `npm run build` — widgets bundle + typecheck pass
-- [ ] `npm test` — 74 tests pass
+- [ ] `npm test` — 89 tests pass
 - [ ] `npm run evals` — 30/30 prompts pass
 - [ ] `bash scripts/check-architecture.sh` — boundaries hold
 - [ ] `git status` — no `.dev.vars`, no secrets, no `node_modules/` or

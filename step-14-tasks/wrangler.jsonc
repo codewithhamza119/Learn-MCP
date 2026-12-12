@@ -1,0 +1,14 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-14",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "workflows": [
+    {
+      "name": "learn-mcp-step-14-sales-report",
+      "binding": "REPORT_WORKFLOW",
+      "class_name": "SalesReportWorkflow"
+    }
+  ]
+}

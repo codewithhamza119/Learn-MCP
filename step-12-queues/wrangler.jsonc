@@ -1,0 +1,24 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-12",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "queues": {
+    "producers": [
+      {
+        "binding": "ORDER_IMPORTS",
+        "queue": "learn-mcp-step-12-order-imports"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "learn-mcp-step-12-order-imports",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "dead_letter_queue": "learn-mcp-step-12-order-imports-dlq"
+      }
+    ]
+  }
+}

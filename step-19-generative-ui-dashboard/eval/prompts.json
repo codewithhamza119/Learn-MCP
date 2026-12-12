@@ -1,0 +1,106 @@
+{
+  "description": "Step 19 evaluation set: 20 realistic manager prompts with the expected tool and dashboard intent. Server-side composition for every intent is covered by test/server.test.ts; running these prompts in Claude and ChatGPT (model picks the tool) is recorded in NOTES.md when done \u2014 not claimed before it happens.",
+  "widget": "ui://stockroom/sales-dashboard.html",
+  "prompts": [
+    {
+      "prompt": "How did we do last quarter?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "last_quarter"
+    },
+    {
+      "prompt": "Show me an overview of sales",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "overview"
+    },
+    {
+      "prompt": "What will next quarter's sales look like?",
+      "expectedTool": "get_sales_forecast",
+      "expectedIntent": "forecast"
+    },
+    {
+      "prompt": "Show me the sales forecast",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "forecast"
+    },
+    {
+      "prompt": "Who are our top customers?",
+      "expectedTool": "top_customers",
+      "expectedIntent": "top_customers"
+    },
+    {
+      "prompt": "Which customers bring in the most revenue?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "top_customers"
+    },
+    {
+      "prompt": "What are our best-selling products?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "top_products"
+    },
+    {
+      "prompt": "Show me top products by revenue",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "top_products"
+    },
+    {
+      "prompt": "How is revenue split across categories?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "category_mix"
+    },
+    {
+      "prompt": "Show me the category mix",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "category_mix"
+    },
+    {
+      "prompt": "Which orders are still pending?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "pending_orders"
+    },
+    {
+      "prompt": "What orders need attention this week?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "pending_orders"
+    },
+    {
+      "prompt": "Give me the sales dashboard",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "overview"
+    },
+    {
+      "prompt": "How were sales in the last three months?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "last_quarter"
+    },
+    {
+      "prompt": "Forecast revenue for the next 3 months",
+      "expectedTool": "get_sales_forecast",
+      "expectedIntent": "forecast"
+    },
+    {
+      "prompt": "Where does our revenue concentrate by customer?",
+      "expectedTool": "top_customers",
+      "expectedIntent": "top_customers"
+    },
+    {
+      "prompt": "Which product categories earn the most?",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "category_mix"
+    },
+    {
+      "prompt": "Show open orders awaiting confirmation",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "pending_orders"
+    },
+    {
+      "prompt": "Monthly sales review, please",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "last_quarter"
+    },
+    {
+      "prompt": "Overall sales picture with recent orders",
+      "expectedTool": "sales_dashboard",
+      "expectedIntent": "overview"
+    }
+  ]
+}

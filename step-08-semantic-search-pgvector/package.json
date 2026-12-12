@@ -1,0 +1,21 @@
+{
+  "name": "learn-mcp-step-08-policy-search",
+  "version": "1.0.0",
+  "description": "pgvector semantic search: cite-or-abstain policy search + product finder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "esbuild src/index.ts --bundle --format=esm --platform=neutral --outfile=dist/worker.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "deploy": "npm run build && wrangler deploy",
+    "eval:retrieval": "node scripts/eval-retrieval.mjs",
+    "embed": "node scripts/embed.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.0.0"
+  }
+}

@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local dev. NEVER commit .dev.vars.
+# API_KEYS: JSON map of API key -> { tenant, user, scopes, audience, expiresAt }
+#   {"<key>":{"tenant":"org_acme","user":"ali","scopes":["read","write","admin"],"audience":"learn-mcp-step-16"}}
+# Set as a Worker secret in production:  npx wrangler secret put API_KEYS
+API_KEYS=
+# CONFIRMATION_SECRET: HMAC key that seals delete confirmations.
+# Set as a Worker secret in production:  npx wrangler secret put CONFIRMATION_SECRET
+CONFIRMATION_SECRET=
+# DEMO_MODE=true enables the documented demo keys (local/grading only).
+DEMO_MODE=true

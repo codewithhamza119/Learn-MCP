@@ -1,0 +1,28 @@
+# CI template for step 17 — copy to .github/workflows/step-17.yml at the
+# REPO ROOT to activate (GitHub only runs workflows from the root).
+# It lives inside the step folder so the step stays self-contained; the
+# repo owner activates it. Until then CI is NOT running — see NOTES.md.
+name: step-17 tests
+on:
+  push:
+    paths:
+      - "step-17-testing-and-observability/**"
+  pull_request:
+    paths:
+      - "step-17-testing-and-observability/**"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-17-testing-and-observability
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm test
+      - run: bash scripts/check-architecture.sh
+      - run: npm run evals

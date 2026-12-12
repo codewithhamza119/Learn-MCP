@@ -1,0 +1,6 @@
+# Copy to .dev.vars (git-ignored). Never commit real values.
+DEMO_MODE=true
+# Neon connection string for THIS step's branch (step-05). Without it the
+# server serves the in-memory demo dataset and says so in every answer.
+# DATABASE_URL=postgresql://user:password@host/db?sslmode=require
+# AUTH_TOKENS={"replace-me":{"userId":"user_ayesha","email":"ayesha@acme.example","name":"Ayesha Khan","orgId":"org_acme","orgName":"Acme Traders","role":"admin"}}

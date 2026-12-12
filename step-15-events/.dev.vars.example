@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local dev. NEVER commit real secrets.
+# STOCKROOM_API_KEYS: JSON map of API key -> {org, user, role}. Empty = demo-header mode (local only).
+STOCKROOM_API_KEYS=

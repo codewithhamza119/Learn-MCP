@@ -1,31 +1,45 @@
 # NOTES.md — Stockroom Inventory (learn-mcp step 21 capstone)
 
-**Live MCP URL (staging):** `https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp` — deployed 10 Dec 2026 via Workers Scripts API (script `learn-mcp-step-21-staging`, deployment `0be7b697c0ea4c568b5fab9cdecde9ec`); re-deployed 10 Dec 2026 with the first-boot schema wiring (version `1f85bbac`). Live HTTP verification from the build VM works via curl/Node with the proxy CA bundle (`/health` 200, `/mcp` initialize + 21 tools verified 10 Dec 2026).
-**Live MCP URL (production):** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp` — deployed 11 Dec 2026, `STOCKROOM_DEMO=false`, DATABASE_URL set via Cloudflare dashboard (version `e5449546` live 100%), Neon connected, tech catalog seeded: 40 products / 441 units / $89,446.00 (8 low, 2 out, 1 oversold); 31 tools (readiness pass, 11 Dec — see release log below); remote live checks via `scripts/live-check-remote.mjs`.
-**Demo video (2m45s):** `~/workspace/goals/stockroom-mcp-app-hackathon/files/demo-video.mp4` — captioned visual track (no TTS on the VM; voiceover to be recorded over it)
-**Defence video (8m30s):** `~/workspace/goals/stockroom-mcp-app-hackathon/files/defence-video.mp4` — same format
+**Live MCP URL (production):** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp`
+**Demo video:** recording pending (link will be added before submission)
+**Defence video:** recording pending (link will be added before submission)
 **Fork:** https://github.com/codewithhamza119/Learn-MCP
+**Screenshots:** pending — not taken yet (`claude.png` / `chatgpt.png`,
+plus two more screens per client, will be added in this folder before
+submission).
+
+Production runs on Neon Postgres (`STOCKROOM_DEMO=false`, API key
+required) with the tech catalog seeded: 40 products / 441 units /
+$89,446.00 (8 low, 2 out of stock, 1 oversold), 31 tools.
+Staging (same code, for testing before a production deploy):
+`https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp`
 
 ## What I built, in my own words
 
-Stockroom's customers are small distributors and retailers. Their staff
-run the stockroom by talking to Claude or ChatGPT: "what's low on stock?",
-"add 20 cooking oil", "order 50 rice from Karachi Wholesale". The server
-answers in text *and* shows the right screen in the chat — a dashboard, a
-stock form, low-stock alerts, a purchase-order card.
+Stockroom's customers are small distributors and retailers — mobile and
+laptop shops, electronics retailers, small warehouses. Their staff run
+the stockroom by talking to Claude or ChatGPT: "what's low on stock?",
+"add 20 Sony headphones, purchase received", "what should we reorder
+this week?". The server answers in text *and* shows the right screen in
+the chat — a dashboard, low-stock alerts, a stock form, a purchase-order
+card. No separate back-office to open, no spreadsheets.
 
-One Cloudflare Worker serves everything, stateless: every request builds a
-fresh MCP server, and the company comes from the request's API key, never
-from what the model types. Business data lives in Neon Postgres (3NF,
-`org_id` on every row). Locally, without a database URL, an in-memory
-store with the same interface serves seeded demo data so the app can be
-tested end to end with zero accounts.
+One Cloudflare Worker serves everything, stateless: every request builds
+a fresh MCP server, and the company (and the staff/manager role) comes
+from the request's API key, never from what the model types. Business
+data lives in Neon Postgres (3NF, `org_id` on every row). Locally,
+without a database URL, an in-memory store with the same interface
+serves seeded demo data so the app can be tested end to end with zero
+accounts.
 
 Beyond the required core I added, on my own initiative: dashboard
-analytics (stock value by category, top products, recent movements),
-CSV export + bulk import with a dry-run preview, a stock audit log,
-barcode lookup, reorder suggestions grouped by supplier, and advanced
-search/filter/sort. Every extra is working code with tests, not a mock.
+analytics (stock value by category, top products, recent movements), a
+daily briefing, period inventory reports, CSV export + bulk import with
+a dry-run preview, a full audit trail of who changed what, barcode
+lookup, reorder suggestions grouped by supplier, supplier performance,
+a draft → approve → receive purchase-order lifecycle, per-company rate
+limits, and advanced search/filter/sort. Every extra is working code
+with tests, not a mock — each is justified under "Extra rows" below.
 
 ## Design choices
 
@@ -69,25 +83,46 @@ them — run it before every deploy):
   is re-checked against the caller's company server-side.
 - No state is kept in the Worker's memory between requests, except the
   local-dev MemoryStore (a stand-in for the database, like a connection
-  pool) and the static widget HTML.
+  pool), the static widget HTML, and the per-company rate-limiter
+  counters (per isolate — see Known limits).
 
-Data model (3NF, `db/migrations/001_init.sql` + `002_barcodes_suppliers.sql`):
-organizations → products (barcode, supplier_id) → stock (product ×
-location) + stock_movements (audit log) + orders (reservations) +
-suppliers → purchase_orders + po_items. `org_id` on every business table.
+```mermaid
+flowchart LR
+    subgraph Clients
+        C[Claude]
+        G[ChatGPT]
+    end
+    C -- "Streamable HTTP /mcp<br/>Bearer API key" --> W
+    G -- "Streamable HTTP /mcp<br/>?api_key= test key" --> W
+    subgraph W[Cloudflare Worker — stateless]
+        A[resolveOrg: key → org + role] --> R[per-company rate limit]
+        R --> S[createMcpHandler<br/>fresh McpServer per request]
+        S --> T[31 tools · 5 resources · 2 prompts]
+        T --> U[4 widgets as ui:// HTML]
+    end
+    T -- "Store interface<br/>(only src/store.ts imports the driver)" --> N[(Neon Postgres<br/>3NF, org_id on every row)]
+    T -. local dev / tests .-> M[(MemoryStore<br/>seeded demo data)]
+```
+
+Data model (3NF, `db/migrations/001_init.sql` + `002_barcodes_suppliers.sql`
++ `003_audit_events.sql`): organizations → products (barcode,
+supplier_id) → stock (product × location) + stock_movements +
+audit_events (who did what, when) + orders (reservations) + suppliers →
+purchase_orders + po_items. `org_id` on every business table; every
+query filters by it.
 
 ## Capstone requirements — Core rows (all implemented)
 
 | Requirement | How it is implemented |
 |---|---|
-| Remote server, good tools | 21 tools, Zod 4 schemas, annotations, recoverable errors (`isError`, never a thrown 500) |
-| Sign-in, many companies | API key per company → org + role (staff/manager); manager gates on add_product, add_supplier, create/receive PO, CSV import. Better Auth + D1 is the documented upgrade (needs real accounts) |
-| Tenant isolation everywhere | org from auth only; every query filtered by org_id; cross-tenant suite (3 tests) + barcode/CSV/history also org-scoped; no tool takes an org ID |
-| Business data | 3NF Neon schema, migrations 001 + 002, NeonStore + MemoryStore behind one interface |
-| Screens in the chat | 4 widgets (dashboard incl. analytics, adjust-stock form, low-stock alerts, PO card), model-chosen by intent via `ui` metadata |
-| Safe against attack | SECURITY.md threat model; parameterized queries; manager gates; CSV two-call confirm; injection test; no secrets in git (`.dev.vars.example` only) |
-| Proven and observable | 35 tests (store/tools/tenant/extras/evals); 30-prompt eval set with scripted runner (`npm run evals`); one JSON log line per request (`wrangler tail`) |
-| Production | Staging + production envs in wrangler.jsonc; DEPLOY.md release checklist + rollback; `scripts/check-architecture.sh` |
+| Remote server, good tools | 31 tools, Zod schemas, annotations, recoverable errors (`isError`, never a thrown 500) |
+| Sign-in, many companies | API key per company → org + role (staff/manager); manager gates on add/delete product and supplier, create/submit/receive/cancel PO, add location, CSV import. Better Auth + D1 is the documented upgrade (needs real accounts) |
+| Tenant isolation everywhere | org from auth only; every query filtered by org_id; cross-tenant suite + barcode/CSV/history/audit also org-scoped; no tool takes an org ID |
+| Business data | 3NF Neon schema, migrations 001–003, NeonStore + MemoryStore behind one interface |
+| Screens in the chat | 4 widgets (dashboard incl. analytics, adjust-stock form, low-stock alerts, PO card), model-chosen by intent via `ui` metadata; same widgets in Claude and ChatGPT |
+| Safe against attack | SECURITY.md threat model; parameterized queries; manager gates; CSV two-call confirm; injection test; per-company rate limit; no secrets in git (`.dev.vars.example` only) |
+| Proven and observable | 89 tests (store/tools/tenant/extras/evals/readiness/auth); 30-prompt eval set (`npm run evals`); 42/42 live checks against staging and production; one JSON log line per request (`wrangler tail`) |
+| Production | Staging + production Workers; DEPLOY.md release checklist + rollback; `scripts/check-architecture.sh` boundary check |
 | A price | $49/mo per company (app + weekly review) / $29 per completed review / $99 one-off CSV setup — CLIENT.md + below |
 
 ## Capstone requirements — Extra rows (chosen)
@@ -125,6 +160,16 @@ and what it costs to run (all $0 on free tiers at demo scale).
    supplier). Simpler (KPIs + low-stock list only) answers none of those.
    Cost: $0 — all computed from data the server already holds.
 
+5. **Audit trail, daily briefing, reports, supplier performance, PO
+   approval lifecycle (readiness extras).** Need: a distributor's owner
+   asks "who changed this stock?", "what needs my attention this
+   morning?", "what did we spend with each supplier?" — and wants a
+   purchase order approved before money moves (draft → submit →
+   receive; a draft cannot be received). Simpler (movement log + KPIs
+   only) cannot name the actor, summarise the day, or stop an
+   unapproved order being received. Cost: $0 — one `audit_events`
+   table and read-only aggregations over data already held.
+
 ## Extra rows left out (one line each)
 
 - **Company sign-in (SSO):** no customer has asked to sign in with their
@@ -136,9 +181,11 @@ and what it costs to run (all $0 on free tiers at demo scale).
   and a measured retrieval set first.
 - **Fast, slightly stale data (KV cache):** catalogs are small; Neon
   answers in milliseconds, so a cache would add staleness for no gain.
-- **Consistent per-user state (Durable Objects):** no draft must survive
-  a restart yet — POs are created in one call, and the CSV import is
-  preview-then-confirm instead of a multi-message draft.
+- **Consistent per-user state (Durable Objects):** PO drafts live in
+  Neon (draft → submit → receive), so no draft must survive in Worker
+  memory; the rate limiter is per-isolate today and a Durable Object
+  per company is the documented upgrade for a strongly consistent
+  global limit.
 - **Multi-step job with waiting (Workflows):** PO approval is a manager
   tap in the chat, not a workflow with waits and reminders, at this size.
 - **Long-running work (Tasks):** the month-end valuation is an on-demand
@@ -155,37 +202,36 @@ and what it costs to run (all $0 on free tiers at demo scale).
 
 | Steps | Status |
 |---|---|
-| 1 Hello world, 2 Tool design | Done — 21 tools, Zod schemas, annotations |
+| 1 Hello world, 2 Tool design | Done — 31 tools, Zod schemas, annotations |
 | 3 Resources & prompts | Done — catalog, supplier terms, low-stock, inventory CSV, 2 prompts |
 | 4 Auth | Partial — API-key auth + roles now; Better Auth/SSO deferred (needs real accounts) |
-| 5 Relational DB, 6 Neon production | Done — 3NF schema, migrations, Neon driver; live-DB verification pending DATABASE_URL |
+| 5 Relational DB, 6 Neon production | Done — 3NF schema, migrations 001–003, Neon live in production (11 Dec 2026) |
 | 7 Multi-tenancy | Done — org scoping + cross-tenant suite |
 | 8 Semantic search (pgvector) | Ranked text search now; pgvector + embeddings documented as next step |
 | 9 Generative UI (MCP Apps), 19 Dashboard | Done — 4 widgets, dashboard KPI + analytics |
 | 10 Skills over MCP | Done as a playbook resource + prompt (Skills extension still rolling out; plain-tool fallback works) |
 | 11 Durable Objects, 12 Queues, 13 Workflows, 14 Tasks, 15 Events | Left out except CSV import (sync, see above) — no client need yet; plug-in points documented |
 | 16 Security hardening | Done — SECURITY.md, validation, least-privilege tools, manager gates, two-call CSV confirm, injection test |
-| 17 Testing & observability | Done — 35 tests + 30-prompt eval set + structured request logs |
-| 18 Deploy & test | Ready — staging/production envs, DEPLOY.md; live verification pending Hamza's Cloudflare login |
+| 17 Testing & observability | Done — 89 tests + 30-prompt eval set + 42/42 live checks + structured request logs |
+| 18 Deploy & test | Done — staging + production live, DEPLOY.md checklist + rollback |
 | 20 Billing & distribution | Pricing in CLIENT.md; Stripe checkout deferred; DISTRIBUTION.md pack written |
 | 21 Capstone | This app |
 
 ## Evaluation results
 
-Scripted eval (`npm run evals`, `test/evals.test.ts`, 10 Dec 2026):
-**30/30 prompts pass** — every expected tool exists with the expected
-screen, and every canned call returns the expected result (including the
-refusal case: removing 999 sugar returns an error, stock unchanged).
-Cross-tenant suite: 3/3 pass. Full suite: **35/35 tests pass**
-(`npm test`, 10 Dec 2026). Live `wrangler dev` check: server answers
-over Streamable HTTP (dashboard KPIs 40 products / 441 units / $89,446.00 /
-8 low / 2 out / 1 oversold; low-stock lowest-first; adjust works;
-overdraw refused with `isError`; widget HTML served from `ui://`).
+| Check | Result | When |
+|---|---|---|
+| Automated suite (`npm test`) | **89/89 pass** (10 files: store, tools over real MCP, tenant isolation, extras, evals, Neon batching/bootstrap, readiness, query-param auth) | 11 Dec 2026 |
+| Scripted eval set (`npm run evals`, 30 prompts) | **30/30 pass** — expected tool + screen exists, canned call returns the expected result, including the refusal case (remove 999 USB-C cables → error, stock unchanged) | 11 Dec 2026 |
+| Live checks vs staging (`scripts/live-check-remote.mjs`) | **42/42 pass** | 11 Dec 2026 |
+| Live checks vs production (same script) | **42/42 pass** — dashboard 40 products / 441 units / $89,446.00, 8 low, 2 out, 1 oversold; briefing, report, supplier performance, audit-after-adjust, draft PO lifecycle | 11 Dec 2026 |
+| Cross-tenant suite | Pass — a second company cannot see, change, or order from the first company's data | in `npm test` |
+| Architecture boundary check | `scripts/check-architecture.sh` clean | 11 Dec 2026 |
 
-Manual pass (30 prompts asked in claude.ai and ChatGPT, recording which
-tool the model actually chose): **pending live deploy** — the eval
-prompts are in `test/eval-set.json`; run them after connecting the live
-URL and record first-pass vs final results here.
+Manual pass: a full recorded 30-prompt manual pass in both clients
+(first-pass vs final tool choice per prompt) has **not** been run yet —
+the prompts are in `test/eval-set.json`, and the scripted eval above
+covers the same set. I am not claiming a manual score I did not record.
 
 ## Setup steps
 
@@ -195,7 +241,7 @@ Prerequisites: Node.js 24+, npm. No accounts needed locally.
 cd step-21-capstone-mcp-app
 npm install
 npm run build     # required on a fresh clone (widgets are build output)
-npm test          # 35 tests
+npm test          # 89 tests
 npm run evals     # 30-prompt eval set
 npm run dev       # http://localhost:8787 — /health, /mcp (Streamable HTTP)
 ```
@@ -207,18 +253,24 @@ Full checklist + rollback: DEPLOY.md.
 
 ## Demo script (≤3 min video)
 
-1. "Show me the inventory dashboard" — KPI cards, value-by-category bars,
-   top products, recent movements. (30s)
-2. "What's low on stock?" — low-stock alerts, lowest first, with reorder
-   quantities and suppliers. (30s)
-3. "What should we reorder this week?" — suggestions grouped by supplier
-   with estimated cost; note oil + sugar are skipped (already on PO
-   `po_1001`). (30s)
-4. "Add 20 cooking oil, purchase received" — adjust-stock form, stock
-   18 → 38; "Remove 999 sugar" — refused. (30s)
-5. "Create a purchase order with Karachi Wholesale Traders for 50 cooking
-   oil at $3.40, then receive it" — PO card, stock rises, second receive
-   refused. (30s)
+1. "Show me the inventory dashboard" — KPI cards (40 products / 441
+   units / $89,446.00), value-by-category, top products, recent
+   movements. Note the oversold Nintendo Switch OLED (5 in stock, 8
+   reserved) — flagged for a human, never silently released. (30s)
+2. "What's low on stock?" — low-stock alerts, lowest first (Amazfit
+   GTR 4 out of stock on top), with reorder quantities and suppliers. (30s)
+3. "What should we reorder this week?" — suggestions grouped by
+   supplier, estimated total $17,601.00; the Anker Q30 headphones are
+   skipped because they are already on open PO `po_1001` — nobody
+   orders twice. (30s)
+4. "Add 20 Sony headphones, purchase received" — stock 6 → 26, written
+   to the audit trail with reason code + reference; then "Remove 999
+   USB-C cables" — refused, stock unchanged. (45s)
+5. "Create a draft purchase order with SoundWave Electronics for 20
+   Anker Soundcore Q30 at $55 — I'll approve it first" — PO card in
+   draft; a draft cannot be received; submit it, receive it, stock
+   rises; receive again — refused. Close with the price: $49/month
+   per company. (45s)
 
 ## Price
 
@@ -228,6 +280,27 @@ Full checklist + rollback: DEPLOY.md.
 - Running cost at demo/small scale: **$0/mo** (Cloudflare Workers free
   tier + Neon free tier). First paid step would be Neon Scale ($19/mo).
   See CLIENT.md for the cost math.
+
+## Known limits and fallbacks
+
+- **Auth is API keys, not sign-in.** Better Auth + D1 + organization
+  plugin (step 4) is the upgrade; the org-scoping rule stays the same.
+  ChatGPT's custom-MCP form cannot send a Bearer header, so it uses a
+  dedicated test key in the URL (`?api_key=`) — test-only, revoked
+  after grading; Claude uses the header.
+- **RLS policies are written but not enabled** — queries run as the
+  Neon owner role and isolation is enforced in code (org_id filter on
+  every query, proven by the cross-tenant suite). Enable RLS when a
+  per-org database role exists.
+- **Rate limit is per-isolate** (in-memory fixed window, 120 req/min
+  per company). Workers run many isolates, so it is a guard, not a
+  global quota; a Durable Object per company is the upgrade.
+- **Search is ranked text search**, not pgvector semantic search.
+- **Text-only fallback:** every app tool also returns a full text
+  answer, so a client without MCP Apps still gets the result; the
+  `weekly-reorder-review` prompt covers clients without Skills.
+- **No Stripe checkout** — a bespoke build for one client is invoiced;
+  DISTRIBUTION.md holds the directory pack for when it sells widely.
 
 ## Required reading (capstone)
 
@@ -252,33 +325,6 @@ more clients on the same standard service — and never reuse one client's
 data for another (the pages' own warning: one client's data reaching
 another is the fastest way to lose every client at once, which is why
 tenant isolation is tested on every release here).
-
-## What I learned
-
-- MCP Apps is one standard (`ui://` resources + the `App` bridge), not two
-  — the same widget works in Claude and ChatGPT if you use only the
-  official ext-apps APIs.
-- The hardest part isn't the tools, it's the trust boundary: the org must
-  come from auth, and safety rules (no negative stock, no double receive)
-  must live in code, because the model will happily do what a prompt says.
-
-## What was hard, and how I got past it
-
-- The `agents` package pins `@modelcontextprotocol/server@2.4.0` exactly;
-  npm refused 2.5.0 until I pinned it, and vitest's vite wanted esbuild
-  0.27/0.28. Fixed by pinning both versions in package.json.
-- Worker `env` doesn't reach the MCP factory, so per-request data (org,
-  DATABASE_URL) travels in `authInfo.extra`, which the fetch wrapper
-  fills in after validating the API key. Documented in src/index.ts.
-- Roles had to be real, not decorative: staff keys are issued with
-  `{"org": "...", "role": "staff"}` and the manager gate is checked
-  inside every restricted tool, with tests proving a staff call is
-  refused and the data is unchanged.
-
-## What I will learn next on my own
-
-- Better Auth organization plugin + D1, to replace API keys with real
-  sign-in; pgvector semantic search over supplier terms and the catalog.
 
 ## Release log — 10 Dec 2026: first-boot schema wiring (staging)
 
@@ -311,12 +357,11 @@ tenant isolation is tested on every release here).
   sent. `src/index.ts` uses the same extractor for the MCP `authInfo`
   token. Staging untouched (demo mode, no keys).
 - A dedicated ChatGPT test key was issued for `org_acme` (manager) and
-  saved only in `~/workspace/panaversity-hackathon/hidden-secrets/stockroom-api-keys.json`
-  (`chatgpt_test_key` field + entry in the `STOCKROOM_API_KEYS` map, set on
-  production via `cf_set_secret_prod.py`). No key value is written anywhere
+  saved only outside the repo (entry in the `STOCKROOM_API_KEYS` map, set
+  on production via a local script). No key value is written anywhere
   in the repo. REVOKE this key after the ChatGPT test.
 - To connect in ChatGPT: chatgpt.com/plugins → Add → "Add custom MCP
-  server" → URL `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp?api_key=<key from the hidden-secrets file>`
+  server" → URL `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp?api_key=<dedicated test key>`
   → Authentication: No authentication. (The key travels in the URL, so it
   is test-only: use the dedicated key, never the manager key.)
 - Tests: new `test/auth-query-param.test.ts` (10 tests: manager/staff via
@@ -388,3 +433,25 @@ ChatGPT browser re-test 11 Dec ~07:17 PKT: the dashboard card finally showed rea
 - **Live checks: 42/42 pass on staging AND production** (`scripts/live-check-remote.mjs`, manager key, exit 0 both) — dashboard figures unchanged: 40 products / 441 units / $89,446.00, low 8, out 2, oversold 1, open orders 1, open POs 1.
 - Deploys: staging version `8007d987`, production version `4e81573a`.
 - **Still to verify (needs the live browser):** ChatGPT dashboard card re-test after this fix (the stale line should be gone); `claude.png` / `chatgpt.png` retakes; voiceover + real screen recordings (Hamza). DO NOT SUBMIT — only Hamza says submit. Do NOT revoke the ChatGPT test key yet.
+
+## Reflection
+
+- **What I learned:** MCP Apps is one standard (`ui://` resources + the
+  `App` bridge), not two — the same widget works in Claude and ChatGPT
+  with only the official ext-apps APIs; and the hardest part is not the
+  tools, it is the trust boundary: the company must come from auth, and
+  safety rules (no negative stock, no double receive, no receiving a
+  draft) must live in code, because the model will happily do what a
+  prompt says.
+- **What was hard and how I got past it:** three live bugs taught me
+  more than the build — widgets that never called `app.connect()`
+  (ChatGPT timed the card out), widgets reading
+  `params.result.structuredContent` when the spec sends the result as
+  the params themselves (empty card, correct text), and an audit write
+  fired after the response that the Worker isolate dropped when it
+  suspended. Each was found by testing in the real client / live
+  server, fixed at the root, and locked in with a regression test.
+- **What I will learn next on my own:** Better Auth with the
+  organization plugin + D1 to replace API keys with real sign-in, then
+  pgvector semantic search over supplier terms and the catalog, measured
+  with a retrieval question set.

@@ -1,0 +1,107 @@
+{
+  "description": "Twelve retrieval questions, six per company: five the policies answer, one they don't (abstain). Run: npm run eval:retrieval",
+  "questions": [
+    {
+      "org": "org_acme",
+      "user": "user_ayesha",
+      "question": "How much discount can sales staff offer without manager approval?",
+      "expect": {
+        "document": "Discount Policy",
+        "line": 1
+      }
+    },
+    {
+      "org": "org_acme",
+      "user": "user_ayesha",
+      "question": "What rebate do bulk wholesale orders get?",
+      "expect": {
+        "document": "Discount Policy",
+        "line": 3
+      }
+    },
+    {
+      "org": "org_acme",
+      "user": "user_ayesha",
+      "question": "How many days do customers have to return unused goods for a refund?",
+      "expect": {
+        "document": "Returns Policy",
+        "line": 1
+      }
+    },
+    {
+      "org": "org_acme",
+      "user": "user_ayesha",
+      "question": "What happens with damaged or faulty items?",
+      "expect": {
+        "document": "Returns Policy",
+        "line": 2
+      }
+    },
+    {
+      "org": "org_acme",
+      "user": "user_ayesha",
+      "question": "How many days credit do approved customers get from invoice?",
+      "expect": {
+        "document": "Credit Terms",
+        "line": 1
+      }
+    },
+    {
+      "org": "org_acme",
+      "user": "user_ayesha",
+      "question": "What is the company policy on staff holidays and annual leave?",
+      "expect": "abstain"
+    },
+    {
+      "org": "org_globex",
+      "user": "user_clara",
+      "question": "How much discount can sales staff offer without manager approval?",
+      "expect": {
+        "document": "Discount Policy",
+        "line": 1
+      }
+    },
+    {
+      "org": "org_globex",
+      "user": "user_clara",
+      "question": "Who approves a discount above the staff limit?",
+      "expect": {
+        "document": "Discount Policy",
+        "line": 2
+      }
+    },
+    {
+      "org": "org_globex",
+      "user": "user_clara",
+      "question": "How many days do customers have to return unused goods?",
+      "expect": {
+        "document": "Returns Policy",
+        "line": 1
+      }
+    },
+    {
+      "org": "org_globex",
+      "user": "user_clara",
+      "question": "Is there a restocking fee for returns without a receipt?",
+      "expect": {
+        "document": "Returns Policy",
+        "line": 3
+      }
+    },
+    {
+      "org": "org_globex",
+      "user": "user_clara",
+      "question": "How many days credit do approved customers get?",
+      "expect": {
+        "document": "Credit Terms",
+        "line": 1
+      }
+    },
+    {
+      "org": "org_globex",
+      "user": "user_clara",
+      "question": "What is the policy for employee travel expenses and hotel bookings?",
+      "expect": "abstain"
+    }
+  ]
+}

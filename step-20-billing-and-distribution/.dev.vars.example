@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local dev. NEVER commit real secrets.
+# STOCKROOM_API_KEYS: JSON map of API key -> {org, user, role}. Empty = demo-header mode (local only).
+STOCKROOM_API_KEYS=
+STRIPE_SECRET_KEY=sk_test_REPLACE_ME
+STRIPE_PRICE_ID_PRO=price_REPLACE_ME
+STRIPE_PRICE_ID_BUSINESS=price_REPLACE_ME
+STRIPE_WEBHOOK_SECRET=whsec_REPLACE_ME

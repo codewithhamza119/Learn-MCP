@@ -1,0 +1,12 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-06",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "vars": { "DEMO_MODE": "true" },
+  // Hyperdrive config is created in the Cloudflare dashboard pointing at Neon
+  // as the least-privilege connector role; replace the id, keep the password
+  // out of this file. DATABASE_URL secret is the direct-Neon alternative.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_HYPERDRIVE_CONFIG_ID" }],
+}

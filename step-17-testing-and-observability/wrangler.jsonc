@@ -1,0 +1,12 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-17",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "vars": {
+    "DEMO_MODE": "true",
+    "RATE_LIMIT_PER_MIN": "120"
+  },
+  "observability": { "enabled": true }
+}

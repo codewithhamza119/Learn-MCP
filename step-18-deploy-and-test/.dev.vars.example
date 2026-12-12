@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local dev. NEVER commit .dev.vars.
+# API_KEYS: JSON map of API key -> { tenant, user, scopes }
+# In production set as a Worker secret per environment:
+#   npx wrangler secret put API_KEYS --env production
+API_KEYS=
+DEMO_MODE=true

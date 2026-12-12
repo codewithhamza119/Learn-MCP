@@ -1,0 +1,19 @@
+{
+  "name": "stockroom-step-11",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Stockroom learn-mcp step 11: Durable Objects (Panaversity FDE Hackathon)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "esbuild src/index.ts --bundle --format=esm --platform=neutral --external:cloudflare:workers --outfile=dist/worker.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "esbuild src/index.ts --bundle --format=esm --platform=neutral --alias:cloudflare:workers=./test/cloudflare-workers-stub.mjs --outfile=test/.bundle.mjs && node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.0.0"
+  }
+}

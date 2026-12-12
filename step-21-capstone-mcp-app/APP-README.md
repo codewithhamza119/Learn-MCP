@@ -36,7 +36,10 @@ performance, inventory reports and per-company rate limits.
   tool input. Cross-tenant suite in `test/tenant.test.ts`
 - **31 tools** with Zod schemas + annotations, 5 resources, 2 prompts,
   1 skill playbook, 89 tests, 30-prompt eval set
-- **Live:** staging `https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp` · production `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp` — both on Neon, tech catalog: 40 products / 441 units / $89,446.00
+- **Live (production):** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp`
+  — Neon-backed, API key required, tech catalog: 40 products / 441
+  units / $89,446.00. Staging:
+  `https://learn-mcp-step-21-staging.codewithhamza119.workers.dev/mcp`
 
 ## Prerequisites
 
@@ -68,7 +71,7 @@ No sign-in is needed locally; in production an API key is required
 > clone under your home directory instead of `/tmp` — the dependency
 > tree needs roughly 600 MB.
 
-## Deploy (needs Hamza's accounts — see "What Hamza must do" below)
+## Deploy (needs Hamza's accounts — see "Status and handover" below)
 
 ```bash
 cp .dev.vars.example .dev.vars   # fill DATABASE_URL (Neon pooled URL)
@@ -77,10 +80,11 @@ npx wrangler secret put STOCKROOM_API_KEYS   # JSON: {"<key>":"<orgId>"} or {"<k
 npm run deploy                    # -> https://learn-mcp-step-21.<subdomain>.workers.dev/mcp
 ```
 
-Staging (demo data, no secrets): `npm run deploy -- --env staging`
-→ `https://learn-mcp-step-21-staging.<subdomain>.workers.dev/mcp`.
-Production: `npm run deploy -- --env production`. See DEPLOY.md for the
-release checklist and rollback.
+Staging: `npm run deploy -- --env staging` →
+`https://learn-mcp-step-21-staging.<subdomain>.workers.dev/mcp`
+(test deploys here first; staging shares the Neon database, so treat
+its data as real). Production: `npm run deploy -- --env production`.
+See DEPLOY.md for the release checklist and rollback.
 
 Then connect it in Claude (Settings → Connectors → Add custom connector)
 and ChatGPT (Settings → Apps / custom MCP server), and take the
@@ -88,14 +92,11 @@ and ChatGPT (Settings → Apps / custom MCP server), and take the
 
 ## Screenshots
 
-- `claude.png` — dashboard widget in Claude (production `/mcp`, manager
-  key): KPIs 40 products / 441 units / $89,446.00. _(Pending: take after
-  the tech re-seed; earlier test chat saved as `claude-test-chat.pdf` in
-  the goal files folder.)_
-- `chatgpt.png` — low-stock list or dashboard in ChatGPT (production
-  `/mcp?api_key=` test key). _(Pending: retake after the re-seed; the
-  dashboard card timed out before the `app.connect()` fix, then opened
-  empty before the `ontoolresult` data fix — retest both.)_
+Pending — screenshots have not been taken yet. Planned before
+submission, three screens chosen from intent in each client, against
+production: `claude.png` / `chatgpt.png` (dashboard), `claude-2.png` /
+`chatgpt-2.png` (low-stock alerts), `claude-3.png` / `chatgpt-3.png`
+(purchase-order card, draft).
 
 ## Tools
 
@@ -137,8 +138,8 @@ Prompts: `weekly-stock-check`, `weekly-reorder-review`.
 ## Roles
 
 - **staff** — read everything, adjust/move stock, create/cancel customer
-  orders. Cannot add/delete products or suppliers, create/receive/cancel
-  purchase orders, or import CSV.
+  orders. Cannot add/delete products, suppliers or locations,
+  create/submit/receive/cancel purchase orders, or import CSV.
 - **manager** — everything staff can do, plus the above.
 - Roles come from the API key (`STOCKROOM_API_KEYS`), never from the
   client. In local demo mode the role is manager; add the header
@@ -160,37 +161,20 @@ Prompts: `weekly-stock-check`, `weekly-reorder-review`.
   reorder suggestions skip the Q30. Sell price is on the product;
   supplier cost is recorded per PO line.
 
-## What Hamza must do (deploy + submit)
+## Status and handover
 
-The code already lives in Hamza's repo
-**https://github.com/codewithhamza119/Learn-MCP** (public), in
-`step-21-capstone-mcp-app/`. The bootcamp's own `step-21-.../README.md`
-is unchanged.
+Live since 11 Dec 2026: production + staging Workers, Neon connected,
+tech catalog seeded (40 products / 441 units / $89,446.00), 31 tools,
+89/89 tests, 42/42 live checks on both environments. Remaining before
+submission: screenshots (`claude.png` / `chatgpt.png` + two more
+screens each), demo + defence video links in NOTES.md, tag
+`step-21-done`, then submit the form — only on Hamza's say-so.
 
-1. **Cloudflare**: free account at dash.cloudflare.com → `npx wrangler login`
-   → `npm run deploy`. Note the live URL `.../mcp`.
-2. **Neon**: free account at neon.com → create project → copy the **pooled**
-   connection string → `npx wrangler secret put DATABASE_URL` → re-deploy.
-   (Without it the app still runs on the in-memory demo store, but data
-   resets on every deploy — fine for a demo, not for grading.)
-3. **API keys**: `npx wrangler secret put STOCKROOM_API_KEYS` with
-   `{"<a-random-key>":"org_acme"}` (manager) and optionally
-   `{"<another-key>":{"org":"org_acme","role":"staff"}}` (staff).
-   Setting any key turns demo mode off.
-4. **Connect + screenshots**: add the live `/mcp` URL in Claude and ChatGPT,
-   run the eval prompts in `test/eval-set.json`, save `claude.png` and
-   `chatgpt.png` in the step folder, write the live URL at the top of
-   `NOTES.md`.
-5. **Demo video** (capstone needs one, ≤3 min, link in NOTES.md): show the
-   product to a client — dashboard, low stock, reorder, one purchase order.
-6. **Defence video** (capstone needs one, ≤10 min, unlisted YouTube/Loom/
-   Drive link in NOTES.md): show it working, walk one tool end-to-end,
-   explain one tenant-isolation decision, show one change you made.
-7. **Submit** once at https://forms.gle/u1m8F7UjDJxk3J9M6 before
-   **Fri 11 Dec 2026** (deadline moved up from Sun 13 Dec; form can be
-   edited until then). Submit ONLY when Hamza says so.
-   The form asks for the fork URL (`https://github.com/codewithhamza119/Learn-MCP`),
-   the last step completed (`21`) and the live `/mcp` URL.
+Docs map: NOTES.md (design, evaluation, demo script, price, required
+reading, reflection) · CLIENT.md (discovery, proposal, price, handover,
+acceptance tests) · ARCHITECTURE.md (boundaries) · SECURITY.md (threat
+model) · DEPLOY.md (environments, release checklist, rollback) ·
+DISTRIBUTION.md (directory listing pack).
 
 ## Costs
 

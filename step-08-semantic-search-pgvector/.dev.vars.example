@@ -1,0 +1,5 @@
+# Copy to .dev.vars (git-ignored). Never commit real values.
+DEMO_MODE=true
+# DATABASE_URL=postgresql://stockroom_connector:password@host/db?sslmode=require
+# AUTH_TOKENS={"replace-me":{"userId":"user_ayesha","email":"ayesha@acme.example","name":"Ayesha Khan","orgId":"org_acme","orgName":"Acme Traders","role":"admin"}}
+# Workers AI embeddings come from the AI binding in wrangler.jsonc (no key).

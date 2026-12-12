@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local dev. NEVER commit .dev.vars.
+# This step needs no secrets and no environment variables.
+# (Listed so the submission checklist's '.dev.vars.example only' rule is explicit.)

@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local dev. NEVER commit .dev.vars.
+# Step 02 has no secrets. Notes storage is the NOTES KV binding declared in
+# wrangler.jsonc; without it the server uses an in-memory fallback store
+# (see NOTES.md). Create the namespace with:
+#   npx wrangler kv namespace create learn-mcp-step-02-notes

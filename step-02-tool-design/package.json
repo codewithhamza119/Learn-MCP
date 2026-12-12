@@ -1,0 +1,24 @@
+{
+  "name": "learn-mcp-step-02",
+  "version": "1.0.0",
+  "description": "Notes toolset with good tool design (Panaversity learn-mcp step 02)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "esbuild src/index.ts --bundle --format=esm --platform=neutral --conditions=workerd --outfile=dist/index.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.0.0"
+  }
+}

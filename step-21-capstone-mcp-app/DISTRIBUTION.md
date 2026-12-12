@@ -13,7 +13,7 @@ submitted yet — this is the pack, ready to paste.
 - **Audience:** Small distributors and retailers (5–50 staff)
 - **Price:** $49/month per company (app + weekly reorder review);
   $29 per completed reorder review (service-only).
-- **Live MCP URL:** _(fill in after deploy)_
+- **Live MCP URL:** `https://learn-mcp-step-21.codewithhamza119.workers.dev/mcp`
 
 ## Description (directory blurb)
 
@@ -33,8 +33,10 @@ retail, warehouse
 ## Screenshots to attach
 
 - `claude.png` — dashboard in Claude (KPI cards + value by category)
-- `chatgpt.png` — low-stock alerts in ChatGPT
-- Demo video (≤3 min) — link in NOTES.md
+  _(pending — not taken yet)_
+- `chatgpt.png` — low-stock alerts in ChatGPT _(pending — not taken yet)_
+- Demo video (≤3 min) — recording pending; link will be added in
+  NOTES.md before submission
 
 ## Directories to submit to
 

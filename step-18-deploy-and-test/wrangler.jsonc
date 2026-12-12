@@ -1,0 +1,23 @@
+{
+  "$schema": "https://developers.cloudflare.com/schemas/wrangler.jsonc",
+  "name": "learn-mcp-step-18",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "workers_dev": true,
+  "vars": {
+    "ENVIRONMENT": "production",
+    "DEMO_MODE": "true",
+    "RATE_LIMIT_PER_MIN": "120"
+  },
+  "observability": { "enabled": true },
+  "env": {
+    "staging": {
+      "name": "learn-mcp-step-18-staging",
+      "vars": { "ENVIRONMENT": "staging", "DEMO_MODE": "true", "RATE_LIMIT_PER_MIN": "120" }
+    },
+    "production": {
+      "name": "learn-mcp-step-18",
+      "vars": { "ENVIRONMENT": "production", "DEMO_MODE": "true", "RATE_LIMIT_PER_MIN": "120" }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# Copy to .dev.vars (git-ignored). Never commit real values.
+DEMO_MODE=true
+# Local dev reaches Neon through the Hyperdrive binding's local connection
+# string (wrangler.jsonc hyperdrive.localConnectionString) or DATABASE_URL
+# for this step's branch (step-06). Keep passwords out of wrangler.jsonc.
+# DATABASE_URL=postgresql://stockroom_connector:password@host/db?sslmode=require
+# AUTH_TOKENS={"replace-me":{"userId":"user_ayesha","email":"ayesha@acme.example","name":"Ayesha Khan","orgId":"org_acme","orgName":"Acme Traders","role":"admin"}}

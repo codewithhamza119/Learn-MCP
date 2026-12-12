@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local dev. NEVER commit .dev.vars.
+# API_KEYS: JSON map of API key -> { tenant, user, scopes }
+API_KEYS=
+# ANTHROPIC_API_KEY: only for `npm run evals` (choice-only eval run).
+# Without it the eval script validates the eval set offline and says so.
+ANTHROPIC_API_KEY=
+DEMO_MODE=true
